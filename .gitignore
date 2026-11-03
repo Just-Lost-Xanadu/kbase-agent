@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# 环境与密钥
+.env
+.env.*
+# 模板文件需要进仓库（README 指引用户复制它生成 .env）
+!.env.example
+
+# 数据与索引（项目位于子目录 kbase-agent/，用 **/ 前缀匹配任意层级）
+**/data/chroma/
+**/data/raw/
+**/data/business/
+# embedding 模型权重缓存（几百 MB、可重新下载，不入库）
+**/data/fastembed_cache/
+*.db
+*.sqlite
+# SQLite WAL 运行期临时文件（服务运行/测试时产生，绝不能入库）
+*.sqlite-wal
+*.sqlite-shm
+*-wal
+*-shm
+
+# 评测报告默认不入库：只保留被显式选为"基线/回归证据"的报告
+# （docs/eval-reports/ 下入库的报告都是手动 `git add -f` 进来的——
+#   新增报告会被这条规则挡在仓库外，必须 -f 才能进，避免该目录无限膨胀。
+#   注意：这条规则是"默认排除 + 手工放行"，不是"入库名单"，
+#   所以新加一份基线后一定要 `git status` 确认它真的被跟踪了，
+#   否则 README 引用了它、clone 的人却看不到。）
+kbase-agent/docs/eval-reports/*.json
+
+# IDE
+.idea/
+.vscode/
+.DS_Store
+
+# Docker 运行期数据卷（索引/模型/会话），可重建，不入库
+kbase-agent/docker-data/
+
+# 本地同步/网盘工具的临时标记文件（不属于项目内容）
+*.baiduyun.uploading.cfg

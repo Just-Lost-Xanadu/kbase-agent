@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-store">
+<!-- 内联空图标：避免浏览器自动请求 /favicon.ico 造成 404 日志 -->
+<link rel="icon" href="data:,">
+<title>kbase-agent · 企业知识库 + 工具调用 Agent</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: #0f1419; color: #e6e6e6; height: 100vh; display: flex;
+  }
+  #sidebar {
+    width: 264px; flex-shrink: 0; background: #151b23; border-right: 1px solid #262d36;
+    display: flex; flex-direction: column;
+  }
+  #sidebar .brand { padding: 14px 16px 10px; font-size: 14px; font-weight: 600; border-bottom: 1px solid #262d36; }
+  #sidebar .brand small { display: block; font-weight: 400; color: #8b98a5; font-size: 11px; margin-top: 2px; }
+  #newChat {
+    margin: 12px; padding: 8px 0; background: #2563eb; color: #fff; border: none; border-radius: 8px;
+    font-size: 13px; cursor: pointer;
+  }
+  #newChat:hover { background: #1d4ed8; }
+  #sessionList { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+  .session-item {
+    width: 100%; text-align: left; background: transparent; color: #cbd5e1; border: none; border-radius: 8px;
+    padding: 10px 12px; cursor: pointer; margin-bottom: 2px;
+  }
+  .session-item:hover { background: #1c242e; }
+  .session-item.active { background: #1d4ed8; color: #fff; }
+  .session-item .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .session-item .m { font-size: 11px; color: #8b98a5; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .session-item.active .m { color: #dbeafe; }
+  .session-item .meta { display: flex; justify-content: space-between; margin-top: 2px; font-size: 10px; color: #64748b; }
+  #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { padding: 14px 20px; border-bottom: 1px solid #262d36; background: #151b23; display: flex; align-items: baseline; gap: 12px; }
+  header h1 { font-size: 16px; font-weight: 600; }
+  header p { font-size: 12px; color: #8b98a5; }
+  #log { flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 78%; padding: 10px 14px; border-radius: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; font-size: 14px; }
+  .user { align-self: flex-end; background: #1d4ed8; border-bottom-right-radius: 4px; }
+  .bot  { align-self: flex-start; background: #1c242e; border-bottom-left-radius: 4px; }
+  .sources { margin-top: 8px; font-size: 12px; color: #7dd3fc; }
+  .sources span { background: #123a4f; padding: 2px 8px; border-radius: 10px; margin-right: 6px; white-space: nowrap; }
+  /* 检索命中但答案没引用的来源：与"引用"必须视觉可区分，否则等于替答案多声明引用 */
+  .sources.hit { color: #8b98a5; }
+  .sources.hit span { background: #232c36; color: #8b98a5; }
+  /* 查无此据的引用：答案写了【来源：X】但本轮检索没返回过 X，属于要显眼的一类 */
+  .sources.bad { color: #fca5a5; }
+  .sources.bad span { background: #4a1d1d; color: #fca5a5; font-weight: 600; }
+  #status { display: none; font-size: 12px; color: #fbbf24; padding: 0 20px 8px; }
+  #chips { display: flex; gap: 8px; padding: 0 20px 10px; flex-wrap: wrap; }
+  #chips button { background: #1c242e; color: #cbd5e1; border: 1px solid #2a3441; border-radius: 14px;
+    padding: 5px 12px; font-size: 12px; cursor: pointer; }
+  #chips button:hover { border-color: #3b82f6; color: #fff; }
+  footer { display: flex; gap: 10px; padding: 12px 20px; border-top: 1px solid #262d36; background: #151b23; }
+  #input { flex: 1; background: #1c242e; border: 1px solid #2a3441; border-radius: 10px; color: #e6e6e6;
+    padding: 10px 14px; font-size: 14px; outline: none; }
+  #input:focus { border-color: #3b82f6; }
+  #send { background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 0 22px; cursor: pointer; font-size: 14px; }
+  #send:disabled { opacity: .5; cursor: not-allowed; }
+  .err { color: #f87171; }
+  #emptyTip { text-align: center; color: #55636f; margin-top: 40px; font-size: 13px; line-height: 2; }
+  @media (max-width: 720px) { #sidebar { display: none; } }
+</style>
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand">kbase-agent<small>会话记录存 data/checkpoints.sqlite，重启可续聊</small></div>
+  <button id="newChat">＋ 新对话</button>
+  <div id="sessionList"></div>
+</aside>
+
+<section id="chat">
+  <header>
+    <h1>kbase-agent 演示</h1>
+    <p id="sessionLabel">新会话</p>
+  </header>
+  <div id="log"><div id="emptyTip">问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？</div></div>
+  <div id="status">Agent 思考中…（可能需要多步工具调用）</div>
+  <div id="chips">
+    <button data-q="张三还剩几天年假？结合制度规则回答">查张三个人数据</button>
+    <button data-q="出差住宿报销上限是多少？">报销标准</button>
+    <button data-q="每月什么时候发工资？">发薪规则</button>
+  </div>
+  <footer>
+    <input id="input" placeholder="输入问题，Enter 发送（同会话历史由服务端自动续接）" autocomplete="off">
+    <button id="send">发送</button>
+  </footer>
+</section>
+
+<script>
+  // —— 会话标识：localStorage 记住当前会话，刷新后回看并可续聊 ——
+  const LS_KEY = 'kbase_session_id';
+  const genId = () => (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
+  let sessionId = localStorage.getItem(LS_KEY) || genId();
+
+  const log = document.getElementById('log'), statusEl = document.getElementById('status');
+  const input = document.getElementById('input'), sendBtn = document.getElementById('send');
+  const listEl = document.getElementById('sessionList'), newBtn = document.getElementById('newChat');
+  const labelEl = document.getElementById('sessionLabel');
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  // —— 极简 Markdown 处理 ——
+  // 模型（含历史会话里已存下的回答）有时仍会输出 Markdown 标记，直接显示会出现 "## 标题" "**加粗**"。
+  // 这里只做最小可读化：行首标题标记 / 列表符号 / 行内粗体与代码；换行继续交给 CSS 的
+  // white-space: pre-wrap，因此不引入任何依赖，纯文本答案也完全不受影响。
+  function mdInline(s) {
+    // 注意：行首空白只能用 [ \t]，**不能用 \s**——\s 会跨行吃掉标题/列表前的空行，
+    // 导致段落被挤在一起（首版就踩了这个坑，用真实渲染截图比对才看出来）。
+    return String(s == null ? '' : s)
+      .replace(/(^|\n)[ \t]*#{1,6}[ \t]*/g, '$1')            // 行首 # 标题标记
+      .replace(/(^|\n)[ \t]*[-*][ \t]+/g, '$1· ')            // 行首 - / * 列表符号
+      .replace(/(^|\n)[ \t]*[-*_]{3,}[ \t]*(?=\n|$)/g, '$1'); // 分隔线
+  }
+  // 纯文本用途（侧栏标题、预览、按钮标签）：去掉所有标记字符
+  function mdStrip(s) {
+    return mdInline(s).replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+  }
+  // 富文本用途（回答正文）：转义后只还原粗体与行内代码
+  function mdToHtml(s) {
+    return esc(mdInline(s))
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+  // 来源分两行渲染，因为服务端给的是两个不同口径：
+  //   cited     = 答案正文里真实标注的【来源：X】（= 答案引用了什么）
+  //   retrieved = 本轮工具返回过的来源（= top-k 检索命中了什么）
+  //   toolCalls = 本轮实际执行的工具调用次数（0 = 本轮根本没查库）
+  // 实测两者经常不一致（命中 2 篇、答案只引用 1 篇）。旧版把 retrieved 直接标成"来源："，
+  // 等于在每一轮里替答案多声明一篇引用——对一个主打"引用溯源"的项目这是硬伤。
+  // 所以：引用一律显示；命中里"多出来的那几篇"另起一行、弱化配色，明示未被引用。
+  //
+  // toolCalls === 0 这一支同样重要：多轮续聊里模型可能直接凭上下文作答（实测存在），
+  // 此时引用是**历史轮次**留下的，本轮并没有检索。不加说明的话，这一行的"引用：X"
+  // 看起来和真的查过库一模一样，正是"引用溯源"最不该含糊的地方。
+  //
+  // unverified 是比上面两者都严重的一类：答案写了【来源：X】，但本轮检索返回过的来源里
+  // 根本没有 X。实测真的发生过——模型甚至在括号里写了"（知识库检索失败,无制度文件可引用）"，
+  // 而那一轮两次工具调用都成功了。这种"查无此据的引用"必须单独、显眼地标出来。
+  function renderSources(container, cited, retrieved, toolCalls, unverified) {
+    // 只有拿到明确的 0 才提示：旧历史消息没有 tool_calls 字段（undefined），此时不做判断
+    const noFreshLookup = toolCalls === 0;
+    const unverifiedSet = new Set(unverified || []);
+    const cite = cited || [];
+    if (cite.length) {
+      const s = document.createElement('div');
+      s.className = 'sources';
+      s.innerHTML = cite.map(x => '<span>引用：' + esc(x) + '</span>').join('');
+      container.appendChild(s);
+    }
+    if (unverifiedSet.size) {
+      const u = document.createElement('div');
+      u.className = 'sources bad';
+      u.innerHTML = [...unverifiedSet]
+        .map(x => '<span>⚠ 查无此据：' + esc(x) + '（本轮检索未返回该来源）</span>').join('');
+      container.appendChild(u);
+    }
+    if (noFreshLookup && cite.length) {
+      const n = document.createElement('div');
+      n.className = 'sources hit';
+      n.innerHTML = '<span>本轮未检索，以上引用来自之前的对话</span>';
+      container.appendChild(n);
+    }
+    const extra = (retrieved || []).filter(x => !cite.includes(x));
+    if (extra.length) {
+      const r = document.createElement('div');
+      r.className = 'sources hit';
+      r.innerHTML = extra.map(x => '<span>本轮命中未引用：' + esc(x) + '</span>').join('');
+      container.appendChild(r);
+    }
+  }
+  function addMsg(role, text, sources, retrieved, toolCalls, unverified) {
+    const tip = document.getElementById('emptyTip');
+    if (tip) tip.remove();
+    const div = document.createElement('div');
+    div.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
+    // 用户输入保持原样展示；仅对 Agent 回答做 Markdown 可读化
+    div.innerHTML = role === 'user' ? esc(text) : mdToHtml(text);
+    renderSources(div, sources, retrieved, toolCalls, unverified);
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+  }
+  function setBusy(b) {
+    sendBtn.disabled = b; statusEl.style.display = b ? 'block' : 'none';
+  }
+  async function api(path, opts) {
+    const resp = await fetch(path, opts);
+    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).detail || ('HTTP ' + resp.status));
+    return resp.json();
+  }
+  function fmtTime(s) {
+    const d = new Date(s.replace(' ', 'T'));
+    const p = n => String(n).padStart(2, '0');
+    return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function shortLabel(t) { t = mdStrip(t); return t.length > 20 ? t.slice(0, 20) + '…' : t; }
+
+  // —— 会话列表 ——
+  async function refreshSessions() {
+    let list = [];
+    try { list = await api('/api/sessions'); } catch (e) { return; }
+    listEl.innerHTML = '';
+    for (const s of list) {
+      const b = document.createElement('button');
+      b.dataset.sid = s.id;
+      b.className = 'session-item' + (s.id === sessionId ? ' active' : '');
+      b.innerHTML = '<div class="t">' + esc(mdStrip(s.title || '（未命名）')) + '</div>' +
+                    '<div class="m">' + esc(mdStrip(s.last_preview || '')) + '</div>' +
+                    '<div class="meta"><span>' + s.message_count + ' 条</span><span>' + fmtTime(s.updated_at) + '</span></div>';
+      b.addEventListener('click', () => openSession(s.id));
+      listEl.appendChild(b);
+    }
+  }
+
+  // —— 切换 / 回看会话 ——
+  async function openSession(id, renderHistory = true) {
+    sessionId = id;
+    localStorage.setItem(LS_KEY, id);
+    labelEl.textContent = '历史会话';
+    if (renderHistory) await loadHistory(id);  // loadHistory 内部会刷新列表
+  }
+  async function loadHistory(id) {
+    let msgs = [];
+    try { msgs = await api('/api/sessions/' + encodeURIComponent(id) + '/messages'); } catch (e) { msgs = []; }
+    const tip = document.getElementById('emptyTip');
+    if (tip) tip.remove();
+    log.innerHTML = '';
+    if (!msgs.length) {
+      const d = document.createElement('div');
+      d.id = 'emptyTip'; d.innerHTML = '问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？';
+      log.appendChild(d);
+      labelEl.textContent = '新会话';
+    } else {
+      const first = msgs.find(m => m.role === 'user');
+      labelEl.textContent = first ? shortLabel(first.content) : '历史会话';
+    }
+    for (const m of msgs) {
+      if (m.role === 'user') addMsg('user', m.content);
+      else addMsg('bot', m.content, m.sources || [], m.retrieved_sources || [],
+                  m.tool_calls, m.unverified_sources || []);
+    }
+    refreshSessions();
+  }
+
+  // —— 新对话 ——
+  function newConversation() {
+    sessionId = genId();
+    localStorage.setItem(LS_KEY, sessionId);
+    log.innerHTML = '';
+    const d = document.createElement('div');
+    d.id = 'emptyTip'; d.innerHTML = '问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？';
+    log.appendChild(d);
+    labelEl.textContent = '新会话';
+    [...listEl.querySelectorAll('.session-item.active')].forEach(el => el.classList.remove('active'));
+    refreshSessions();
+    input.focus();
+  }
+
+  // —— 发送：走 /api/chat/stream（SSE 流式），本会话只发最新一条 ——
+  async function ask(q) {
+    if (!q.trim() || sendBtn.disabled) return;
+    // 记住"这次提问属于哪个会话"：流式回答期间用户可能点「＋ 新对话」或点别的历史会话，
+    // 那时 loadHistory/newConversation 会 log.innerHTML='' 把本函数的 placeholder **摘出文档**，
+    // 并把 labelEl 指到新会话的标题元素上。详见下面写回结果前的守卫。
+    const mySession = sessionId;
+    addMsg('user', q);
+    input.value = '';
+    setBusy(true);
+    // 占位 bot(空)，收到 done 后以服务端最终 answer 填充
+    const placeholder = addMsg('bot', '', null);
+    const decoder = new TextDecoder();
+    let finalAnswer = '';
+    let finalSources = [];
+    let finalRetrieved = [];
+    let finalToolCalls = null;
+    let finalUnverified = [];
+    let sseError = null;
+    let filled = false;   // 占位气泡是否已写入内容（决定 finally 里要不要移除它）
+    let stepPreviewEl = null;
+    const makePreview = () => {
+      if (!stepPreviewEl) {
+        stepPreviewEl = document.createElement('div');
+        stepPreviewEl.className = 'msg bot'; stepPreviewEl.style.color = '#93a4b3';
+        log.appendChild(stepPreviewEl);
+      }
+      return stepPreviewEl;
+    };
+    const clearPreview = () => { if (stepPreviewEl) { stepPreviewEl.remove(); stepPreviewEl = null; } };
+    const onEvent = (eventName, dataStr) => {
+      if (eventName === 'message') {
+        try {
+          const e = JSON.parse(dataStr);
+          if (e && e.type === 'step') {
+            // 工具名要看 e.tool_calls：服务端只在 agent 节点事件上带这个字段
+            // （tools 事件里最后一条是 ToolMessage，没有 tool_calls），所以判在前、
+            // 且不按 node 过滤——否则"工具调用中：xxx"这条永远显示不出来。
+            if (Array.isArray(e.tool_calls) && e.tool_calls.length)
+              makePreview().textContent = '工具调用中：' + e.tool_calls.map(t => t.name || '').join('、');
+            else if (e.node === 'agent' && e.text) makePreview().textContent = '… ' + e.text;
+            else if (e.node === 'tools') makePreview().textContent = '工具调用完成…';
+          } else if (e && e.type === 'error') {
+            throw new Error(e.message || 'Agent 错误');
+          }
+        } catch (err) { console.warn('SSE 本地解析', err.message); }
+      } else if (eventName === 'done') {
+        try {
+          const d = JSON.parse(dataStr);
+          finalAnswer = d.answer || '';
+          finalSources = d.sources || [];
+          finalRetrieved = d.retrieved_sources || [];
+          // 本轮工具调用次数：0 表示"没查库就作答了"，此时上面的引用来自历史轮次
+          finalToolCalls = typeof d.tool_calls === 'number' ? d.tool_calls : null;
+          // 答案标了、但本轮检索没返回过的来源（查无此据）
+          finalUnverified = d.unverified_sources || [];
+        } catch (e) {}
+      } else if (eventName === 'error') {
+        try { const d = JSON.parse(dataStr); sseError = (d && d.message) || 'Agent 输出错误'; } catch (e) { sseError = 'Agent 输出错误'; }
+      }
+    };
+    // 需在后续 done 里真正抛错提示，sseError 仅在无 finalAnswer 且无真实 answer 时兜底
+    const throwIfNoAnswer = () => { if (sseError && !finalAnswer) throw new Error(sseError); };
+    try {
+      const resp = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: q }], session_id: sessionId }),
+      });
+      if (!resp.ok) throw new Error(((await resp.json().catch(() => ({}))).detail) || ('HTTP ' + resp.status));
+      if (!resp.body) throw new Error('服务端未返回流（无 body）');
+      const reader = resp.body.getReader();
+      let buf = '';
+      let eventTotal = 0;
+      // 把一段原始事件文本(可能含 event:/data: 若干行，也可能只有 data:)解析成一次事件回调。
+      const submitEventText = (raw) => {
+        let evtName = 'message', dataLines = [];
+        for (const line of raw.split('\n')) {
+          if (/^\s*$/.test(line)) continue;                 // 跳过纯空行
+          if (line.startsWith('event:')) evtName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+        }
+        if (dataLines.length) { onEvent(evtName, dataLines.join('\n')); eventTotal++; }
+      };
+      // 流进行中：按 "\n\n" 空行切出一个个完整事件处理（事件之间以空行分隔）。
+      const consumeBuffer = () => {
+        while (true) {
+          const nl = buf.indexOf('\n\n');
+          if (nl < 0) break;
+          const evt = buf.slice(0, nl); buf = buf.slice(nl + 2);
+          submitEventText(evt);
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        // EventSource/HTTP 事件分隔是 CRLF(\r\n\r\n) —— 统一丢 \r，否则按 '\n\n' 永远切不出事件；
+        buf += decoder.decode(value, { stream: true }).replace(/\r/g, '');
+        consumeBuffer();
+      }
+      // reader 已结束：若 buf 还剩"以 \n\n 分隔但最后一个事件没等到空行(连接结尾)"的残留，
+      // 把它直接当作最后一个完整事件提交，避免 done 恰结尾没空行而永远解析不到。
+      consumeBuffer();           // 再试一次(把流内能切的全切掉)
+      if (buf.trim()) submitEventText(buf);  // 无空行的尾事件兜底
+      // 诊断用的残留快照必须在清空 buf 之前取：清空之后再 slice 永远是空串，
+      // 而这条日志存在的意义正是"SSE 结束了却没拿到 done.answer"时留下现场。
+      const tail = buf.slice(-120);
+      buf = '';
+      throwIfNoAnswer();
+      // 流式期间用户切了会话 → 放弃写回。两个后果，都是静默的：
+      //   ① placeholder 已被 innerHTML='' 摘出文档，往里写答案用户永远看不到（也不报错）；
+      //   ② 第 382 行的 labelEl 此刻指向**新会话**的标题，会被这条旧问题覆盖掉。
+      // 服务的会话记录不受影响（落库发生在服务端），只是本页面不再回填。
+      if (mySession !== sessionId) return;
+      if (finalAnswer) {
+        localStorage.setItem(LS_KEY, sessionId);
+        placeholder.className = 'msg bot';
+        placeholder.innerHTML = mdToHtml(finalAnswer);
+        filled = true;
+        renderSources(placeholder, finalSources, finalRetrieved, finalToolCalls, finalUnverified);
+      } else {
+        // 真没拿到 done.answer 时的诊断：让 F12 一眼看收到几个事件/是否有 error，方便定位
+        console.warn('[kbase] SSE 结束但未收到 done.answer',
+          { eventTotal, bufTail: tail, sseError });
+        placeholder.textContent = '（空回答）';
+        filled = true;
+      }
+      labelEl.textContent = shortLabel(q);
+    } catch (e) {
+      placeholder.textContent = '出错了：' + e.message + '（检查服务端是否已配置 DEEPSEEK_API_KEY）';
+      filled = true;
+    } finally {
+      clearPreview();
+      if (!filled) placeholder.remove();
+      setBusy(false);
+      refreshSessions();
+      input.focus();
+    }
+  }
+
+  newBtn.addEventListener('click', newConversation);
+  sendBtn.addEventListener('click', () => ask(input.value));
+  input.addEventListener('keydown', e => {
+    // 中文输入法：回车是"确认候选词"，此时 keydown 也会是 Enter。
+    // 不挡 isComposing 的话，拼音打到一半按回车就会把半截问题发出去
+    // （keyCode 229 是部分旧浏览器的等价信号）。这是个中文演示页，必须挡。
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+    ask(input.value);
+  });
+  document.querySelectorAll('#chips button').forEach(b =>
+    b.addEventListener('click', () => ask(b.dataset.q)));
+
+  // 初次加载：若本地记住过会话则回看，否则开新会话
+  if (localStorage.getItem(LS_KEY)) {
+    loadHistory(sessionId);
+  } else {
+    refreshSessions();
+  }
+  input.focus();
+</script>
+</body>
+</html>
