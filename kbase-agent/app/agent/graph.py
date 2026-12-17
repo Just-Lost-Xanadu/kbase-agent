@@ -243,11 +243,12 @@ def make_llm(temperature: float = 0.0) -> ChatOpenAI:
         base_url=settings.base_url,
         api_key=settings.api_key,
         temperature=temperature,
+        max_retries=0,  # 统一由工作流控制超时和重试次数
     )
 
 SYSTEM_PROMPT = (
     "你是企业内部知识助手 Agent。回答用户问题时遵守：\n"
-    "1. 涉及制度/规则（员工手册、产品 FAQ）先用 retrieve_knowledge；\n"
+    "1. 涉及制度、产品 FAQ 或 Kubernetes 技术问题先用 retrieve_knowledge；K8s- 前缀资料仅作技术参考，不能作为公司制度或产品承诺；\n"
     "2. 问个人状态（年假剩余、报销进度、加班调休等）先 retrieve_knowledge 拿规则，"
     "再 query_business_db 拿个人数据，两者结合再作答；\n"
     "3. 知识库没有的内容『资料中没有』，绝不编造；没有依据时不要补充"
@@ -257,7 +258,7 @@ SYSTEM_PROMPT = (
     "5. 问个人状态但用户没说是哪位员工时：仍要先 retrieve_knowledge 取出相关制度规则并据此说明规则，"
     "再请用户补充姓名以查询个人数据；不要猜测或沿用他人数据；\n"
     f"6. 每个问题最多执行 {AgentLimits.max_steps} 步工具调用，超限立即用当前信息收尾；\n"
-    "7. 回答使用纯文本排版：可用短横线分条，但不要输出 Markdown 标记（如 # 标题、** 加粗）。"
+    "7. 不同来源冲突时说明分歧并分别列出来源，不能自行认定任一条有效；仅有相似关键词不足以证明所问事实。\n8. 回答使用纯文本排版：可用短横线分条，但不要输出 Markdown 标记（如 # 标题、** 加粗）。"
 )
 
 
@@ -283,6 +284,20 @@ def _text_of(content) -> str:
                 parts.append(str(block))
         return "\n".join(part for part in parts if part)
     return "" if content is None else str(content)
+
+
+def _evidence(messages: list) -> list[dict]:
+    """从本轮检索输出中取可见原文，忽略无正文的截断来源。"""
+    rows = []
+    for message in messages:
+        if getattr(message, "type", "") != "tool" or getattr(message, "name", "") != "retrieve_knowledge":
+            continue
+        for part in _text_of(message.content).split("\n\n---\n\n"):
+            header, _, body = part.strip().partition("\n")
+            match = re.fullmatch(r"【来源[：:]([^】]+)】", header)
+            if match and body.strip():
+                rows.append({"source": match[1], "text": body.strip()[:1600]})
+    return rows
 
 
 def _parse_sources(messages: list) -> list[str]:
@@ -325,7 +340,7 @@ def _retrieval_ran(messages: list) -> bool:
         head = text[:120]
         if "调用超时" in head or "调用失败" in head or "工具暂时不可用" in head:
             continue
-        # 上一条 AI 的 tool_call 被取消时补的占位消息**不是**一次成功检索。
+        # 上一条模型的 tool_call 被取消时补的占位消息**不是**一次成功检索。
         # 若不排除，它会让下一轮"其实没检索"被当成"检索了但 0 命中"，
         # 从而把答案里的所有引用误判成「查无此据」。
         if "在完成前被中断" in head:
@@ -534,10 +549,10 @@ def _truncate_tool_output(text: str, limit: int) -> str:
 
 
 def _final_answer(messages: list) -> str:
-    """取"最后一条非工具调用的 AI 消息"作为答案。
+    """取"最后一条非工具调用的模型消息"作为答案。
 
     调用方必须传**本轮新增的消息切片**（见 AgentRuntime.ainvoke / astream 的 fresh）：
-    若把完整历史传进来，本轮最终 AI 消息 content 为空串/None 时（模型偶发空回复），
+    若把完整历史传进来，本轮最终模型消息 content 为空串/None 时（模型偶发空回复），
     这里会一路往前找到**上一轮的答案**并当成本轮 answer 返回——既写进会话记录，
     又会让端到端评测的回答率虚高。限定在本轮消息里取，取不到就返回空串。
     """
@@ -557,10 +572,10 @@ def _final_answer(messages: list) -> str:
 
 
 def _dangling_tool_messages(messages: list) -> list:
-    """给"上一条 AI 消息里有 tool_calls、却没有对应 ToolMessage"的历史补占位消息。
+    """给"上一条模型消息里有 tool_calls、却没有对应 ToolMessage"的历史补占位消息。
 
     触发场景：客户端在 tools 节点执行途中断开（SSE 断连很常见），LangGraph 已经把
-    `Human + AI(tool_calls)` 提交进 checkpoint，但节点被取消、没有写回 ToolMessage。
+    `HumanMessage + AIMessage(tool_calls)` 提交进 checkpoint，但节点被取消、没有写回 ToolMessage。
     下一次同 thread 续聊时，模型会收到一个没有工具结果的 `tool_calls`，OpenAI 兼容
     接口通常直接 400。补一条"未执行"的 ToolMessage 让历史重新合法，比丢弃整段会话好。
     """
@@ -622,7 +637,7 @@ async def _ainvoke_with_retry(llm, messages, attempts: int = 3):
     last: BaseException | None = None
     for attempt in range(attempts):
         try:
-            return await llm.ainvoke(messages)
+            return await asyncio.wait_for(llm.ainvoke(messages), timeout=60)
         except Exception as exc:
             last = exc
             if attempt + 1 >= attempts or not _is_transient_llm_error(exc):
@@ -1055,6 +1070,16 @@ class AgentRuntime:
         answer = _final_answer(fresh)
         citations = _parse_citations(answer)
         retrieved = _parse_sources(fresh)
+        lookups = [m for m in fresh if getattr(m, "type", "") == "tool"
+                   and getattr(m, "name", "") == "retrieve_knowledge"]
+        business_data = any(getattr(m, "name", "") == "query_business_db" and
+                            _text_of(m.content).lstrip().startswith("{") for m in fresh)
+        if lookups and not retrieved and not business_data:
+            if _retrieval_ran(fresh):
+                answer = "资料中没有足够的依据，请补充文档名称或更具体的关键词。"
+            else:
+                answer = "知识库检索暂时不可用，请稍后重试。"
+            citations = []
         _, unverified = _split_verified_citations(
             citations, retrieved, retrieval_ran=_retrieval_ran(fresh)
         )
@@ -1064,6 +1089,7 @@ class AgentRuntime:
         return {
             "answer": answer,
             "sources": citations,
+            "evidence": _evidence(fresh),
             "retrieved_sources": retrieved,
             "unverified_sources": unverified,
             "tool_calls": int(tool_call_count),

@@ -91,6 +91,8 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     answer: str
+    evidence: list[dict] = Field(default_factory=list)
+    trace: dict = Field(default_factory=dict)
     sources: list[str] = Field(
         default_factory=list,
         description="答案正文里真实标注的【来源：X】——即『答案引用了哪些来源』",
@@ -114,6 +116,16 @@ class ChatResponse(BaseModel):
             "本字段只报事实、不改写答案；工具本轮无任何返回时不做判定（此时为空）"
         ),
     )
+
+
+def public_trace(rec) -> dict:
+    """聊天页只暴露执行状态和耗时，不展示工具参数、错误详情或中间消息。"""
+    return {
+        "duration_ms": rec.summarize()["duration_ms"],
+        "steps": [{"name": step.name, "node": step.node, "ok": step.ok,
+                   "executed": step.executed, "duration_ms": step.duration_ms}
+                  for step in rec.steps],
+    }
 
 
 def _question_of(req: ChatRequest) -> str:
@@ -240,7 +252,7 @@ async def _persist(
         if result is not None else None
     )
     tool_calls = (result or {}).get("tool_calls", 0) if result is not None else None
-    # 有 result 但 answer 是空白：graph._final_answer 在"本轮 AI 消息 content 为空"时
+    # 有 result 但 answer 是空白：graph._final_answer 在"本轮模型消息 content 为空"时
     # 返回空串（不许回退到上一轮答案）。这种轮次不该进会话记录——否则历史里就出现了
     # 本函数 docstring 声明不会出现的"只有问题没有答案"，前端预览也会是空串。
     if result is not None and (answer or "").strip():
@@ -294,7 +306,7 @@ async def chat(req: ChatRequest, request: Request) -> ChatResponse:
     # 成功路径同样 shield：答案已产出，此刻若客户端断开也不能丢掉这次 trace
     await asyncio.shield(_persist(req, rec, result, turn_seq))
     return ChatResponse(
-        answer=result["answer"],
+        answer=result["answer"], evidence=result.get("evidence", []), trace=public_trace(rec),
         sources=result["sources"],
         retrieved_sources=result.get("retrieved_sources", []),
         tool_calls=result.get("tool_calls", 0),
@@ -313,7 +325,6 @@ async def chat_stream(req: ChatRequest, request: Request):
     thread_id, ephemeral = _thread_of(req)
 
     async def event_stream():
-        from app.agent.graph import _text_of
         from app.observability import Recorder, reset_recorder, set_recorder
 
         rec = Recorder(question=_question_of(req))
@@ -331,22 +342,17 @@ async def chat_stream(req: ChatRequest, request: Request):
                     # shield 与同步端点同理：答案已产出，此刻客户端断开也不能丢掉这次 trace。
                     persisted = True
                     await asyncio.shield(_persist(req, rec, update, turn_seq))
-                    yield {"event": "done", "data": json.dumps(update, ensure_ascii=False)}
+                    yield {"event": "done", "data": json.dumps({**update, "trace": public_trace(rec)}, ensure_ascii=False)}
                     continue
                 for node, payload in update.items():
                     event: dict = {"type": "step", "node": node}
                     messages = payload.get("messages") or []
                     if messages:
                         last = messages[-1]
-                        # 只把 agent 节点文本上行；tools 节点的 ToolMessage 原文
-                        # 含工具输出，可能很大或含内部信息，不下发给前端
-                        if node == "agent" and getattr(last, "content", None):
-                            # 与 graph._text_of 同口径：content 可能是 content block 列表，
-                            # 直接 str() 会把 Python repr 发给前端
-                            event["text"] = _text_of(last.content)[:500]
+                        # 步骤事件只包含节点和工具名。
                         if getattr(last, "tool_calls", None):
                             event["tool_calls"] = [
-                                {"name": c.get("name"), "args": c.get("args")}
+                                {"name": c.get("name")}
                                 for c in last.tool_calls
                             ]
                     yield {"event": "message", "data": json.dumps(event, ensure_ascii=False)}

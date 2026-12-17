@@ -80,7 +80,36 @@ def hybrid_search(vector_hits: list[dict], keyword_hits: list[dict]) -> list[dic
                 },
             )
             record["rrf_score"] += 1.0 / (60 + rank)
-    merged_list = sorted(
-        merged.values(), key=lambda item: item["rrf_score"], reverse=True
-    )
-    return merged_list
+    # 长文档两路可能命中同一篇的不同段落。每路只取该文档的最高排名，
+    # 只将来源共识用于该文档的最佳段落，避免按文档长度重复加分。
+    source_scores: dict[str, float] = {}
+    for hits in (vector_hits, keyword_hits):
+        seen = set()
+        for rank, hit in enumerate(hits, start=1):
+            source = hit.get("source")
+            if source and hit.get("chunk_id") and source not in seen:
+                seen.add(source)
+                source_scores[source] = source_scores.get(source, 0.0) + 1.0 / (60 + rank)
+    ranked = sorted(merged.values(), key=lambda item: item["rrf_score"], reverse=True)
+    for item in ranked:
+        consensus = source_scores.pop(item["source"], 0.0)
+        # 两路命中同一段的证据强于仅命中同一篇。异段只计一半增量。
+        if consensus > item["rrf_score"]:
+            item["rrf_score"] += (consensus - item["rrf_score"]) / 2
+    return sorted(ranked, key=lambda item: item["rrf_score"], reverse=True)
+
+
+def select_passages(ranked: list[dict], keywords: list[dict], top_k: int) -> list[dict]:
+    """前三段全来自同一文件时，优先展示另一个有关键词匹配的来源。"""
+    if top_k < 3 or len(ranked) < 4 or len({item["source"] for item in ranked[:3]}) != 1:
+        return ranked[:top_k]
+    for hit in keywords:
+        if hit["source"] == ranked[0]["source"] or hit.get("score", 0) <= 0:
+            continue
+        idx = next((i for i, r in enumerate(ranked) if r["chunk_id"] == hit["chunk_id"]), None)
+        if idx is not None:
+            # 将新来源插到第三位，原第三位后移。先确定顺序，最后截取。
+            result = ranked.copy()
+            result.insert(2, result.pop(idx))
+            return result[:top_k]
+    return ranked[:top_k]

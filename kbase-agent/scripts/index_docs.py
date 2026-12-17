@@ -11,7 +11,7 @@
 现在它是一条命令。想看三条检索路在多个 chunk_size 下的完整对照，用
 `python scripts/eval.py --sweep-chunk-size`（它会自己重建索引，跑完自动恢复默认值）。
 
-注意：本脚本是**全量重建**，每次都先清空 collection 再写入，所以换参数直接重跑即可，
+注意：不加 --sync 时为全量重建，每次都先清空 collection 再写入，所以换参数直接重跑即可，
 不需要手工删 data/chroma/（原因见 app/retrieval/pipeline.py 的 index()）。
 """
 
@@ -47,6 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_OVERLAP,
         help=f"相邻块重叠字符数（默认 {DEFAULT_OVERLAP}）",
     )
+    parser.add_argument("--sync", action="store_true", help="仅更新有变化的分块，清理已删除的文件")
     return parser
 
 
@@ -54,12 +55,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     pipeline = RetrievalPipeline()
     source_dir = Path(__file__).resolve().parents[1] / "data" / "docs"
-    pipeline.index(
+    action = pipeline.sync if args.sync else pipeline.index
+    result = action(
         str(source_dir),
         method=args.method,
         chunk_size=args.chunk_size,
         overlap=args.overlap,
     )
+    if args.sync:
+        print(result)
     return 0
 
 

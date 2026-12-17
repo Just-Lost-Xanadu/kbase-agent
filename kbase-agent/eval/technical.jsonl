@@ -1,0 +1,24 @@
+{"id": "tech-1", "question": "为什么 CronJob 名称最多只能用 52 个字符？", "expected_source": "K8s-cron-jobs.md", "evidence": "11 个字符"}
+{"id": "tech-2", "question": "容器的启动探针成功前，存活探针和就绪探针会运行吗？", "expected_source": "K8s-probes.md", "evidence": "启动探针成功"}
+{"id": "tech-3", "question": "ConfigMap 能存多少数据，有没有大小上限？", "expected_source": "K8s-configmap.md", "evidence": "1 MiB"}
+{"id": "tech-4", "question": "用什么工作负载能让每个节点都运行一个 Pod 副本？", "expected_source": "K8s-daemonset.md", "evidence": "确保全部"}
+{"id": "tech-5", "question": "StatefulSet 的 Pod 在重新调度后还会保留哪些标识？", "expected_source": "K8s-statefulset.md", "evidence": "标识"}
+{"id": "tech-6", "question": "Deployment 如何设置滚动更新的最大不可用副本数？", "expected_source": "K8s-deployment.md", "evidence": "maxUnavailable"}
+{"id": "tech-7", "question": "Job 失败重试的次数由哪个字段控制？", "expected_source": "K8s-job.md", "evidence": "backoffLimit"}
+{"id": "tech-8", "question": "ReplicaSet 的目的是什么，如何维持副本数量？", "expected_source": "K8s-replicaset.md", "evidence": "副本"}
+{"id": "tech-9", "question": "多个 Init 容器是并行启动还是依次执行？", "expected_source": "K8s-init-containers.md", "evidence": "顺序"}
+{"id": "tech-10", "question": "水平自动扩缩如何根据 CPU 利用率调整副本数？", "expected_source": "K8s-horizontal-pod-autoscale.md", "evidence": "利用率"}
+{"id": "tech-11", "question": "节点压力驱逐会考虑哪些资源信号？", "expected_source": "K8s-node-pressure-eviction.md", "evidence": "内存"}
+{"id": "tech-12", "question": "容忍度和污点如何影响 Pod 的调度？", "expected_source": "K8s-taint-and-toleration.md", "evidence": "容忍"}
+{"id": "tech-13", "question": "调度器选择节点时，过滤和打分分别起什么作用？", "expected_source": "K8s-kube-scheduler.md", "evidence": "过滤"}
+{"id": "tech-14", "question": "PersistentVolumeClaim 是如何与 PV 绑定的？", "expected_source": "K8s-persistent-volumes.md", "evidence": "绑定"}
+{"id": "tech-15", "question": "卷快照 VolumeSnapshot 和 VolumeSnapshotContent 是什么关系？", "expected_source": "K8s-volume-snapshots.md", "evidence": "VolumeSnapshotContent"}
+{"id": "tech-16", "question": "StorageClass 的回收策略默认是什么？", "expected_source": "K8s-storage-classes.md", "evidence": "Delete"}
+{"id": "tech-17", "question": "无头服务的 DNS 记录会解析到什么地址？", "expected_source": "K8s-dns-pod-service.md", "evidence": "无头"}
+{"id": "tech-18", "question": "ClusterIP 和 NodePort 两种 Service 类型有什么区别？", "expected_source": "K8s-service.md", "evidence": "NodePort"}
+{"id": "tech-19", "question": "一个 EndpointSlice 默认最多包含多少个端点？", "expected_source": "K8s-endpoint-slices.md", "evidence": "100"}
+{"id": "tech-20", "question": "同一集群里不同命名空间可以使用相同的资源名吗？", "expected_source": "K8s-namespaces.md", "evidence": "唯一"}
+{"id": "tech-21", "question": "标签选择算符支持哪些基于集合的操作符？", "expected_source": "K8s-labels.md", "evidence": "notin"}
+{"id": "tech-22", "question": "带有终结器的对象收到删除请求后如何处理？", "expected_source": "K8s-finalizers.md", "evidence": "deletionTimestamp"}
+{"id": "tech-23", "question": "Kubernetes 容器日志轮转由哪个组件负责？", "expected_source": "K8s-logging.md", "evidence": "轮换"}
+{"id": "tech-24", "question": "Pod 的 QoS 类别有哪些？", "expected_source": "K8s-pod-qos.md", "evidence": "Burstable"}

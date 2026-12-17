@@ -137,13 +137,18 @@ def _load_records() -> list[dict]:
 
 @mcp.tool()
 def retrieve_knowledge(question: str) -> str:
-    """从企业知识库（员工手册 / 产品 FAQ）检索制度规则，返回带【来源：文件名】的片段。"""
+    """从企业知识库检索员工制度、产品 FAQ 和 Kubernetes 技术参考，返回带【来源：文件名】的片段。"""
     if _pipeline is None:
         return "错误：检索管道未初始化。"
     try:
         hits = _pipeline.retrieve(question, top_k=3)
     except Exception as exc:  # noqa: BLE001  # 工具契约：检索出错也返回可读错误文本，不向 MCP 传输层抛异常
         return f"错误：{exc}"
+    if hits:
+        from app.retrieval.keyword import tokenize
+        terms = set(tokenize(question)) - {"什么", "怎么", "如何", "可以", "是否", "公司", "员工", "多少", "我们", "提供"}
+        if terms and not any(terms.intersection(tokenize(h["content"] + " " + h["source"])) for h in hits):
+            hits = []
     if not hits:
         return "知识库中未找到与问题相关的内容，请告知用户资料中暂无此信息。"
     parts = []

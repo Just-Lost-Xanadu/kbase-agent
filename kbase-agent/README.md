@@ -1,15 +1,8 @@
 # kbase-agent
 
-> **测试口径（2026-11-08 复核）**：`pytest -q` → kbase-agent **40 passed**、ecommerce-dw **32 passed**、mcp-tools **30 passed**，合计 **102**。README 内的历史段落保留更早版本的 77/51/38、60/40/30、49/36/30。
+LangGraph 编排知识库检索和业务查询，工具定义见 [FastMCP 服务](app/mcp/servers.py)。服务通过 stdio 连接工具进程，使用 SQLite 保存会话与运行记录。检索评测和端到端评测分别检查来源命中、回答中的引用、关键词覆盖及拒答行为。
 
-**企业知识库 + 工具调用 Agent（单 Agent）**：基于 LangGraph 的 ReAct 式工具循环，RAG 检索与业务工具经 **MCP 协议真接入**（stdio）；配**两层评测 Harness**（60 条金标：检索层 + 端到端回归，含多跳/冲突/应拒答三类难例）、SQLite 会话持久化、trace/成本可观测与护栏。
-
-> **与姊妹项目 `mcp-tools` 的关系**（两仓库是**一个系统的两层**，不是两个重复 demo）：
-> 本仓库是**编排层**——Agent 怎么决策、怎么检索、怎么管状态、怎么评测；
-> `mcp-tools` 是**协议层**——把工具按 MCP 标准做成"可被任何客户端消费"的 Server（安全边界在其内部）。
-> 本项目的工具用 FastMCP 写在 `app/mcp/servers.py`，走真 stdio 子进程；`mcp-tools` 则换成
-> 数据/文件域、并只保留 stdio，用来独立验证"工具与 Agent 解耦、跨客户端复用"这件事本身。
-> 两者合起来是**编排 + 协议分层**，而不是"做了两个知识库问答"。
+[资料维护与问答排查](docs/operations.md) · [语料回归记录](docs/corpus-regression.md)
 
 ## 目录结构
 
@@ -22,6 +15,7 @@ app/
   store.py             # 会话/消息记录 + run_traces 观测表（读历史/观测接口数据源）
   observability.py     # 轻量 trace：节点耗时/token/成本（contextvars，不侵入 LangGraph state）
   api/
+    knowledge.py       # 本地关键词检索与来源查看
     chat.py            # 请求/响应模型(内联) + POST /chat（同步）+ POST /chat/stream（SSE 节点级流式）
   retrieval/
     loader.py          # 文档解析 md/txt/docx/xlsx/pdf（文本层抽取，_ 前缀忽略）
@@ -30,20 +24,20 @@ app/
     vector_store.py    # Chroma（开发；生产可换 Milvus/ES）
     keyword.py         # BM25 关键词索引（纯 Python）
     hybrid.py          # 向量 + BM25 走 RRF 合并 + 可选 rerank
-    pipeline.py        # 装配入口：index / retrieve / 懒加载
+    pipeline.py        # 装配入口：index / sync / retrieve / 懒加载
   agent/
     graph.py           # AgentState(内联) + LangGraph StateGraph + LLM 工厂(make_llm) + SqliteSaver(checkpoint) + 护栏 + MCP 接线
   mcp/
     servers.py         # FastMCP：retrieve_knowledge / query_business_db（HR 个人数据）
   guardrails.py        # 轮次/超时/工具输出截断/重复调用检测
   data/
-    docs/                # 知识库语料：39 篇合成企业制度/FAQ（含 docx/xlsx/pdf 三种格式样例），统一分块入库（_ 前缀忽略）
+    docs/                # 知识库语料：120 篇 Kubernetes 资料和 39 篇合成企业制度/FAQ（含 docx/xlsx/pdf 三种格式样例），统一分块入库（_ 前缀忽略）
     business/            # 业务系统个人数据（首次调用自动生成示例）
     checkpoints.sqlite   # 会话 checkpoint + 消息记录（自动生成；.gitignore 已忽略 *.sqlite）
-eval/                  # 60 条评测集（含多跳/冲突/应拒答）+ 指标（跑分脚本在 scripts/eval.py、scripts/eval_e2e.py）
-scripts/               # index_docs.py / eval.py / eval_e2e.py / demo_agent.py
+eval/                  # 60 条评测集（含多跳/冲突/应拒答）+ 指标（评测脚本在 scripts/eval.py、scripts/eval_e2e.py）
+scripts/               # manage_docs.py / index_docs.py / eval.py / eval_e2e.py / demo_agent.py
 static/                # 单文件演示前端（index.html，无构建，打开即聊）
-tests/                 # smoke + 纯逻辑单测（40 项，`pytest` 实测 40 passed）
+tests/                 # 解析、检索、工具调用、会话与接口回归测试
 start.bat / start.ps1  # Windows 一键启动（建 venv → 装依赖 → 建索引 → 起服务）
 requirements.lock      # 已验证可跑的依赖组合（langgraph 1.2.x / langchain-core 1.6.x，Python 3.12）
 Dockerfile             # 运行镜像；首次启动自动建索引，索引/模型/会话放 /app/state 卷
@@ -56,46 +50,11 @@ docs/
 
 ## 快速开始
 
-**一键启动（推荐）**：进入 `kbase-agent` 目录，双击 `start.bat`（Windows），或运行 `./start.ps1`。
-脚本会自动完成：检查/创建 `.venv` → 缺依赖时安装 → 生成 `.env`（仍占位则提示你填 key）→ 缺索引时自动建库 → 启动服务并打开 http://127.0.0.1:8000。`Ctrl+C` 停止。
+[根目录说明](../README.md)提供 Windows 和 Docker 启动步骤。先在本目录创建虚拟环境并安装依赖。使用「资料检索」只需建立本地索引，发起对话才需要配置 `DEEPSEEK_API_KEY`。Windows 也可以运行 `start.ps1` 完成对话服务的初始化。
 
-手动步骤（等价，想看清每步时用）：
+默认将模型缓存放在 `data/fastembed_cache`。如果改为临时目录，系统清理后需要重新下载权重。Docker 使用 `docker-data` 挂载目录保存索引、模型和会话。请在启动前设置 `APP_AUTH_USER` 和 `APP_AUTH_PASS`。
 
-```bash
-cd kbase-agent
-python -m venv .venv
-.venv\Scripts\activate          # Windows；macOS/Linux 用 source .venv/bin/activate
-pip install -r requirements.lock   # 可选但推荐：复现已验证的依赖组合（Python 3.12）
-pip install -e ".[dev]"         # 默认零 torch；重排/bge-m3 才需要 .[embed]
-copy .env.example .env          # 填入 DEEPSEEK_API_KEY
-uvicorn app.main:app --reload   # http://127.0.0.1:8000/docs
-```
-
-> 建索引前建议保留 `.env.example` 里的 `FASTEMBED_CACHE_DIR=./data/fastembed_cache`：
-> 不设时 FastEmbed 会把模型权重下到 `%TEMP%\fastembed_cache`，而临时目录会被清理工具删掉——
-> 删掉后"索引还在、模型没了"，必须重新联网下载（见「常见坑」）。
-
-> **依赖为什么要锁**：上游 `langgraph` / `langchain-core` / `chromadb` 大版本变动快，本仓库实测可跑的
-> 组合是 **langgraph 1.2.x + langchain-core 1.6.x + chromadb 1.5.x**（见 `requirements.lock` 头部）。
-
-### Docker（一条命令跑起来，自带最小鉴权）
-
-```bash
-copy .env.example .env          # 至少填 DEEPSEEK_API_KEY
-docker compose up --build -d    # 首次会建索引并下载 embedding 模型，约 1~3 分钟
-# 浏览器打开 http://127.0.0.1:8000，会弹出 HTTP Basic 登录框
-```
-
-默认账号 `demo / change-me`，**部署前必须改**（在 `.env` 里设 `APP_AUTH_USER` / `APP_AUTH_PASS`）。
-索引、模型缓存、会话 checkpoint 都在 `./docker-data` 卷里，容器重建不会丢；`/api/health` 不鉴权，
-供 healthcheck 使用。
-
-> 边界：Basic Auth 只适合演示/内网，裸 HTTP 下请求头可解码。公网部署请在反向代理上加 TLS，
-> 或换成 OAuth/JWT；本项目没有做多用户、角色和审计。
-> **Linux 原生部署**不能直接 `pip install -r requirements.lock`：里面的 `pywin32` /
-> `win32_setctime` 是 Windows-only 且没有环境标记。Docker 构建时由 Dockerfile 显式过滤；
-> 裸机 Linux 请先过滤这两行，或使用 `pip install -e .` 的依赖区间。
-> 只跑 `pip install -e .` 可能装到不兼容的新版本——先装 lock、再装本包，是最稳的顺序。
+Windows 的 `requirements.lock` 含平台专用包。Linux 可用 `pip install -e ".[dev]"`，或按 Dockerfile 过滤 Windows 依赖。
 
 ## 使用
 
@@ -108,19 +67,16 @@ python scripts/eval.py --sweep-k                 # 消融：扫 top_k=1,2,3,5 ×
 python scripts/eval.py --sweep-chunk-size        # 消融：扫 chunk_size=300,400,800,1600 × 三路
 python scripts/index_docs.py --chunk-size 400    # 换切分粒度（建索引参数，会整库重建）
 python scripts/index_docs.py --method fixed      # 换切分法（recursive <-> fixed）
-python scripts/eval_e2e.py --reanalyze --tag corpus-v2   # 只重算这一份报告（不调 API、不要 key）
+python scripts/eval_e2e.py --reanalyze --tag corpus-v2   # 离线重算并覆盖指定报告，先备份
 python scripts/eval_e2e.py --reanalyze --all     # 批量重算（会就地改写全部报告，先备份）
 python scripts/demo_agent.py "张三还剩几天年假？"  # 命令行跑一遍完整 Agent
 python scripts/eval_e2e.py --limit 5     # 端到端回归（真实调 API，判回答/引用/成本）
 python scripts/eval_multi_turn.py        # 多轮 / 工具边界冒烟（不并入 60 条分母）
 ```
 
-> 前三条（建索引、检索层评测、报告重算）**不需要 API key**；只有 Agent 对话、端到端评测与多轮冒烟需要。
+> 建索引、检索评测和离线报告重算无需对话服务密钥。报告重算会覆盖指定文件。对话、端到端评测和多轮测试会调用外部服务。
 >
-> **CI**：`.github/workflows/ci.yml` 在每次 push/PR 跑 `pytest` + 离线检索评测，并断言
-> `topk_hit_rate` / `citation_accuracy` ≥ 0.95。配置仓库 secret `DEEPSEEK_API_KEY` 后，
-> 会额外跑 5 条端到端与 2 条多轮冒烟；没配 secret 时这两步自动跳过，不影响主链路绿灯。
-> `--reanalyze` 是纯离线分析：per-case 里已存着 duration_ms/token/cost 明细，指标口径变化不必重花钱重跑。
+> 推送与合并请求触发[持续集成](../.github/workflows/ci.yml)，检查单元测试、建库、企业题检索指标和技术题段落命中率。若要测试真实对话，在仓库配置 `DEEPSEEK_API_KEY` 后手动运行工作流并勾选 `live_tests`。
 
 网页对话：启动服务后浏览器打开 **http://127.0.0.1:8000** 即聊（`static/index.html` 单文件页面，无构建、无依赖）。页面走 **SSE 节点级流式（`/api/chat/stream`）**，提问后可见 Agent 逐步工具调用（检索→查库）与最终回答。左侧会话栏可**新建 / 回看 / 切换历史会话**：消息与 checkpoint 落 `data/checkpoints.sqlite`，刷新页面甚至重启服务后仍能恢复并继续对话。
 
@@ -208,7 +164,11 @@ API：
 
 ![网页对话示例](docs/screenshots/web-chat.png)
 
-## 效果度量
+## 历史评测
+
+下文保留各阶段的实验设置和报告。当前语料规模及混合库检索结果见[扩容回归记录](docs/corpus-regression.md)。
+
+当前语料含 159 篇文档、548 个文本块。扩容前后的实测结果、来源许可、检索范围和复现步骤见[混合语料回归记录](docs/corpus-regression.md)。下文的 9 篇和 39 篇实验及端到端数据为历史记录。新增技术问题单独存放在 `eval/technical.jsonl`，不计入企业题的分母。
 
 `eval/questions.jsonl` 共 **60 条**、id 1~60 不重复，真值来源全部是 `data/docs/` 里实际存在的文档名。
 按**真值字段的形态**分三类（解析口径统一在 `eval/metrics.gold_sources`，不在别处重写）：
@@ -283,7 +243,7 @@ API：
 > 前四份是**同一个 9 篇语料的纵向对比**（代码改动前后的回归基线，可直接 `--compare`）；
 > `corpus-v2` 是**扩语料 + 扩金标后的新基线**，与前面几份不可直接比数字——语料和用例都换了，
 > 拿它去和旧报告比"涨了还是跌了"是没有意义的。它只作为后续改动的比较基准。
-> `final-2026-11-03.json` 是当前最新一轮 39 篇 / 60 条的复核基线，**对外引用以它为准**；
+> `final-2026-11-03.json` 是 39 篇 / 60 条的历史复核基线；
 > 它与 `final-2026-10-28.json` 的逐条结果完全一致，差异只在延迟
 > （p50 2288 → 2522ms、p95 3193 → 3354ms）与成本（¥0.4102 → ¥0.4114）——
 > 这是同一台机器不同时点的正常抖动，不构成代码改动的因果证据。
@@ -481,7 +441,7 @@ flowchart TD
 - **效果与成本**：60 条金标两层 Harness（含多跳/冲突/应拒答三类难例；`--tag` 落报告、`--compare` 回归 diff、`--reanalyze` 离线重算指标）；最近一轮基线（`final-2026-11-03`，2026-11-03，39 篇语料）实测：检索层 `topk_hit_rate` 0.9821、端到端引用覆盖 56/56、应拒答 4/4、延迟 p50 **2.5s** / p95 **3.4s**、总成本 **¥0.4114**（单条 ≈ ¥0.0069）；另有 4 条多轮/工具边界冒烟 4/4（不并入 60 条分母）。`/api/runs` 有节点级 trace 可逐条归因，`steps` 里现在带 `tool_calls`/`tool_args`（能直接看出这一步调了哪把工具、传了什么参数）。
   常驻 MCP 会话上线后（本机实测，同一份语料、同样问法）：**单次 `tools` 步由约 3.9s 降到 13~16ms**，端到端 **p50 由约 6.6s 降到约 2s**（同一批问法改动前 4413~6188ms → 改动后 1790~2421ms；首轮另含约 13s 的索引/嵌入冷加载，那是进程级一次性成本）。**剩下的延迟大头已经变成 LLM 往返**（agent 步 480~1660ms × 2~3 次），不再是工具调用，说明优化打在了瓶颈上。
 
-## 容器化部署（已实施）
+## 容器化部署
 
 `Dockerfile` + `docker-compose.yml` 提供**单副本、带最小鉴权**的运行方式：
 
@@ -518,7 +478,7 @@ flowchart TD
   （`chunk_size` 不受此限制，扫描结果见 chunk_size 表。）
 - DeepSeek 默认，`.env` 两行即可切 GLM / Qwen。
 - **防死循环是三道，不在同一层**（与"上下文层护栏"不属于同一类）：① prompt 第 6 条 `max_steps`（提示层，让模型自己收敛）② `MAX_RECURSION` / `recursion_limit`（框架层，模型不听话时由框架掐停）③ 重复工具调用判重（逻辑层）。另有两道**不属于防死循环**的护栏：工具输出截断（防上下文爆炸）与单步超时（防单次调用卡死）。
-- 解析层支持 `.md/.txt/.docx/.xlsx/.pdf`（统一抽成纯文本/表格文本）；扫描件/图片类 PDF 无文本层，需 OCR，列为扩展。**`scripts/index_docs.py` 是全量重建**：每次都会重新解析全部文档、**先清空 collection 再写入**，所以替换文档、增删文档、甚至换切分法都直接重跑它即可，不需要手工删 `data/chroma/`。
+- 解析层支持 `.md/.txt/.docx/.xlsx/.pdf`（统一抽成纯文本/表格文本）；扫描件/图片类 PDF 无文本层，需 OCR，列为扩展。**`scripts/index_docs.py --sync` 支持增量更新，省略 --sync 时全量重建**。全量模式会重新解析全部文档、**先清空 collection 再写入**，所以替换文档、增删文档、甚至换切分法都直接重跑它即可，不需要手工删 `data/chroma/`。
   （为什么必须先清空：`chunk_id = source#method#idx` 带 method 但**不带 chunk_size/overlap**，换切分法时旧 id 覆盖不到会永久残留 → 向量路召回旧切片、而 BM25 的 sidecar 只有新切片，两路口径不一致。这是实测复现过的缺陷，已有回归测试锁住“先 reset 再 add”的顺序。换 embedding 模型仍需重建，理由同前。）
   另：**embedding 模型在 reset 之前就先加载**。模型加载原本发生在 `add()` 里、也就是 `reset()` **之后**，于是加载失败（离线 / 代理没开 / 模型缓存被清）时向量库已经被清空、而 sidecar 还在 → `is_indexed()` 为假而自动重建又只认“读不到 sidecar”，服务对每个请求都报“索引不一致：分块清单存在但向量库为空”且不会自愈（已实测复现）。前置之后失败发生在任何破坏之前，旧索引原封不动、恢复网络重跑即可。
 - 会话 checkpoint 落 SQLite（`data/checkpoints.sqlite`，WAL）：Agent 状态与消息记录分离（checkpoint 表 vs conversations/messages + run_traces）；重启不丢、同一 session 续聊。多进程/高并发生产换 Postgres 并加按用户区分与消息分库。成本估算为估算值（单价见 `.env` 的 `LLM_PRICE_*`）。
@@ -541,7 +501,7 @@ flowchart TD
 - 多轮对话历史目前全量进上下文（checkpoint 保存全量消息）；超长会话建议后续加历史压缩/裁剪（如 summarize 节点或 max_turns 截断），列为方向。
 - 架构边界明确：当前是**单 Agent + MCP 工具层**；多 Agent 编排 / Skills / 工具失败重试与降级 / prompt 注入防护 / 鉴权限流 都**未实现**，只作为后续方向，不写进"已完成"能力。
 
-## 常见坑
+## 常见问题
 
 - **Anaconda 下 onnxruntime 报 `DLL load failed`**：是 Anaconda 自带旧版 VC 运行库（vcruntime140/msvcp140≈14.29）盖过了系统新版。执行 `conda update -n base -c conda-forge -y vs2015_runtime` 一次即可（torch/bge 同理会遇到）。
 - 首次跑 `scripts/index_docs.py` 会从 HuggingFace 下载 embedding 模型（几十 MB）；**换 embedding 模型后必须重建索引**（重跑 `index_docs.py` 即可，它会先清空 collection）。

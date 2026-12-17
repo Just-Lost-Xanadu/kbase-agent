@@ -107,22 +107,35 @@ class VectorStore:
         id 冲突报错（Chroma add 对已存在 id 会抛错）。
         """
         self._ensure_collection()
-        ids = [c["chunk_id"] for c in chunks]
-        documents = [c["content"] for c in chunks]
-        embeddings = self.embedder.embed(documents)
-        metadatas = [
-            {"source": c["source"], "chunk_id": c["chunk_id"], "method": c["method"]}
-            for c in chunks
-        ]
-        self._collection.upsert(ids=ids, documents=documents, embeddings=embeddings, metadatas=metadatas)
+        # 限制单批向量和文档的内存占用，同时遵守 Chroma 的写入上限。
+        batch_size = min(32, self.client.get_max_batch_size())
+        for offset in range(0, len(chunks), batch_size):
+            batch = chunks[offset:offset + batch_size]
+            documents = [c["content"] for c in batch]
+            self._collection.upsert(
+                ids=[c["chunk_id"] for c in batch],
+                documents=documents,
+                embeddings=self.embedder.embed(documents),
+                metadatas=[
+                    {key: c[key] for key in ("source", "chunk_id", "method")}
+                    for c in batch
+                ],
+            )
 
-    def search(self, query: str, top_k: int = 5) -> list[dict]:
+    def remove(self, ids: list[str]) -> None:
+        self._ensure_collection()
+        size = min(500, self.client.get_max_batch_size())
+        for start in range(0, len(ids), size):
+            self._collection.delete(ids=ids[start:start + size])
+
+    def search(self, query: str, top_k: int = 5, *, sources: list[str] | None = None) -> list[dict]:
         """query -> dense 检索，返回 [{'content','source','chunk_id','distance'}]。"""
         self._ensure_collection()
         query_vec = self.embedder.embed_query(query)
         result = self._collection.query(
             query_embeddings=[query_vec],
             n_results=top_k,
+            where={"source": {"$in": sources}} if sources else None,
             include=["documents", "metadatas", "distances"],
         )
         hits: list[dict] = []

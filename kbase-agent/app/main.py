@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
 from app.api.chat import router as chat_router
+from app.api.knowledge import router as knowledge_router
 from app.auth import BasicAuthMiddleware
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -52,6 +53,7 @@ app.add_middleware(BasicAuthMiddleware)
 # 别的站点仍可能借用户浏览器跨域读走 /api/sessions/{id}/messages 与 /api/runs。
 # 真要开放给别的源，应该同时收紧 Origin、上 TLS，并保留鉴权。
 app.include_router(chat_router, prefix="/api")
+app.include_router(knowledge_router, prefix="/api")
 
 
 @app.get("/", include_in_schema=False)

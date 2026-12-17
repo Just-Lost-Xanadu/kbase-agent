@@ -66,6 +66,24 @@
   .err { color: #f87171; }
   #emptyTip { text-align: center; color: #55636f; margin-top: 40px; font-size: 13px; line-height: 2; }
   @media (max-width: 720px) { #sidebar { display: none; } }
+  header { flex-wrap:wrap; align-items:center }
+  header p { overflow:hidden; text-overflow:ellipsis; max-width:40%; white-space:nowrap }
+  #browse { margin-left:auto }
+  .quiet, .source-link, dialog input, dialog select { font:inherit; font-size:13px; color:#bfdbfe; background:#192738; border:1px solid #31445e; border-radius:7px; padding:7px 12px }
+  .quiet,.source-link,summary { cursor:pointer }
+  .source-link { margin:3px 6px 3px 0; padding:3px 7px; overflow-wrap:anywhere; color:#7dd3fc }
+  .source-link:hover,.quiet:hover { background:#28405a }
+  .run { margin-top:12px; border-top:1px solid #334155; padding-top:9px; color:#a7b8cd; font-size:13px; white-space:normal }
+  .run ol { list-style-position:inside; padding:8px 0; line-height:2 }
+  .run blockquote, .excerpt { border-left:3px solid #3b82f6; padding:10px 14px; background:#111d2b; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8 }
+  #library { width:min(830px,94vw); height:min(84vh,810px); margin:auto; border:1px solid #37475c; border-radius:15px; padding:22px; background:#151d29; color:#dce9f8 }
+  #library::backdrop { background:#020611aa }
+  #library .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:16px }
+  #library input { flex:1; min-width:130px }
+  #library h2 { font-size:17px; margin-right:auto }
+  #library article { padding:9px 0; border-top:1px solid #304052; font-size:14px }
+  #timings { font-size:12px; color:#9cb6cd; margin-bottom:14px; line-height:1.8 }
+  @media(max-width:620px){header p { display:none } .msg { max-width:95% } #library { padding:14px } #chips { flex-wrap:wrap } }
 </style>
 </head>
 <body>
@@ -77,8 +95,9 @@
 
 <section id="chat">
   <header>
-    <h1>kbase-agent 演示</h1>
+    <h1>kbase-agent</h1>
     <p id="sessionLabel">新会话</p>
+    <button id="browse" class="quiet">资料检索</button>
   </header>
   <div id="log"><div id="emptyTip">问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？</div></div>
   <div id="status">Agent 思考中…（可能需要多步工具调用）</div>
@@ -93,6 +112,18 @@
   </footer>
 </section>
 
+<dialog id="library">
+  <div class="bar"><h2 id="docTitle">资料检索</h2><button id="closeLibrary" class="quiet">关闭</button></div>
+  <form class="bar" id="searchForm">
+    <select aria-label="检索范围" id="scope">
+      <option value="all">全部资料</option><option value="internal">内部资料</option><option value="technical">Kubernetes</option>
+    </select>
+    <input id="query" maxlength="200" placeholder="输入关键词，留空查看文件列表" aria-label="关键词">
+    <button class="quiet">检索</button>
+  </form>
+  <div id="timings" aria-live="polite"></div>
+  <div id="results"></div>
+</dialog>
 <script>
   // —— 会话标识：localStorage 记住当前会话，刷新后回看并可续聊 ——
   const LS_KEY = 'kbase_session_id';
@@ -144,6 +175,93 @@
   // unverified 是比上面两者都严重的一类：答案写了【来源：X】，但本轮检索返回过的来源里
   // 根本没有 X。实测真的发生过——模型甚至在括号里写了"（知识库检索失败,无制度文件可引用）"，
   // 而那一轮两次工具调用都成功了。这种"查无此据的引用"必须单独、显眼地标出来。
+  const library = document.getElementById("library");
+  const results = document.getElementById("results");
+  const query = document.getElementById("query");
+  const scope = document.getElementById("scope");
+  const timings = document.getElementById("timings");
+  let lastLookup = 0;
+
+  function sourceButton(name, label, excerpt) {
+    const button = document.createElement("button");
+    button.className = "source-link";
+    button.textContent = label || name;
+    button.onclick = () => browse(name, excerpt);
+    return button;
+  }
+
+  async function browse(source, excerpt) {
+    const id = ++lastLookup;
+    const params = new URLSearchParams(source ? {source} : {q:query.value,scope:scope.value});
+    document.getElementById("docTitle").textContent = source || "资料检索 · 本地关键词";
+    results.replaceChildren();
+    timings.textContent = "读取索引中…";
+    if (!library.open) library.showModal();
+    library.scrollTop = 0;
+    try {
+      const resp = await fetch("/api/knowledge?" + params);
+      const data = await resp.json();
+      if (id !== lastLookup) return;
+      if (!resp.ok) throw new Error(data.detail || "读取失败");
+      timings.textContent = data.trace.map((step,i) =>
+        step.name + " · " + step.count + (i ? " 段" : " 篇") + " · " + step.duration_ms + " ms"
+      ).join("  →  ") + "　不调用模型";
+      if (!source && !query.value.trim()) {
+        for (const [name, count] of Object.entries(data.files))
+          results.append(sourceButton(name, name + " · " + count + " 段"));
+      } else {
+        let target;
+        for (const row of data.chunks) {
+          const article = document.createElement("article");
+          if (!source) article.append(sourceButton(row.source, "打开 " + row.source, row.content));
+          const body = document.createElement("div");
+          body.className = "excerpt";
+          body.textContent = row.content;
+          article.append(body);
+          results.append(article);
+          if (excerpt && row.content.includes(excerpt.slice(0, 70))) target = article;
+        }
+        if (!data.chunks.length) results.textContent = "没有匹配的原文，请更换关键词。";
+        if (target) {
+          target.style.background = "#214466";
+          target.scrollIntoView({block:"center"});
+        }
+      }
+    } catch (error) { if (id === lastLookup) timings.textContent = error.message; }
+  }
+  document.getElementById("browse").onclick = () => browse();
+  document.getElementById("closeLibrary").onclick = () => library.close();
+  document.getElementById("searchForm").onsubmit = e => { e.preventDefault(); browse(); };
+  scope.onchange = () => browse();
+
+  function renderTrace(container, data) {
+    const steps = data.trace?.steps || [];
+    const proof = data.evidence || [];
+    if (!steps.length && !proof.length) return;
+    const details = document.createElement("details");
+    details.className = "run";
+    const label = document.createElement("summary");
+    label.textContent = "执行过程 · " + steps.length + " 步 · " + (data.trace?.duration_ms ?? 0)
+      + " ms · 命中 " + (data.retrieved_sources || []).length + " 篇 · 标注 " + (data.sources || []).length + " 篇";
+    details.append(label);
+    const list = document.createElement("ol");
+    const names = {llm:"模型调用",retrieve_knowledge:"知识库检索",query_business_db:"业务记录查询"};
+    for (const step of steps) {
+      const item = document.createElement("li");
+      const state = !step.executed ? "跳过" : step.ok ? "完成" : "失败";
+      item.textContent = (names[step.name] || step.name) + " · " + state + " · " + step.duration_ms + " ms";
+      list.append(item);
+    }
+    details.append(list);
+    for (const item of proof) {
+      details.append(sourceButton(item.source, item.source + " ↗", item.text));
+      const quote = document.createElement("blockquote");
+      quote.textContent = item.text;
+      details.append(quote);
+    }
+    container.append(details);
+  }
+
   function renderSources(container, cited, retrieved, toolCalls, unverified) {
     // 只有拿到明确的 0 才提示：旧历史消息没有 tool_calls 字段（undefined），此时不做判断
     const noFreshLookup = toolCalls === 0;
@@ -152,7 +270,11 @@
     if (cite.length) {
       const s = document.createElement('div');
       s.className = 'sources';
-      s.innerHTML = cite.map(x => '<span>引用：' + esc(x) + '</span>').join('');
+      for (const name of cite) {
+        if (unverifiedSet.has(name)) continue;
+        const file = (retrieved || []).find(x => name === x || name.startsWith(x + "（") || name.startsWith(x + "("));
+        s.append(sourceButton(file || name, "引用：" + name));
+      }
       container.appendChild(s);
     }
     if (unverifiedSet.size) {
@@ -278,6 +400,7 @@
     // 占位 bot(空)，收到 done 后以服务端最终 answer 填充
     const placeholder = addMsg('bot', '', null);
     const decoder = new TextDecoder();
+    let finalRun = {};
     let finalAnswer = '';
     let finalSources = [];
     let finalRetrieved = [];
@@ -314,6 +437,7 @@
       } else if (eventName === 'done') {
         try {
           const d = JSON.parse(dataStr);
+          finalRun = d;
           finalAnswer = d.answer || '';
           finalSources = d.sources || [];
           finalRetrieved = d.retrieved_sources || [];
@@ -385,6 +509,7 @@
         placeholder.innerHTML = mdToHtml(finalAnswer);
         filled = true;
         renderSources(placeholder, finalSources, finalRetrieved, finalToolCalls, finalUnverified);
+        renderTrace(placeholder, finalRun);
       } else {
         // 真没拿到 done.answer 时的诊断：让 F12 一眼看收到几个事件/是否有 error，方便定位
         console.warn('[kbase] SSE 结束但未收到 done.answer',

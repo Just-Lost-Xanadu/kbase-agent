@@ -80,7 +80,7 @@ def test_parse_sources_from_content_blocks():
 
 
 def test_final_answer_does_not_fall_back_to_previous_turn():
-    """本轮最终 AI 消息为空时，答案不能回退到上一轮（否则等于把旧答案当新答案）。"""
+    """本轮最终模型消息为空时，答案不能回退到上一轮（否则等于把旧答案当新答案）。"""
     from langchain_core.messages import AIMessage, HumanMessage
 
     from app.agent.graph import _final_answer

@@ -1,18 +1,29 @@
 import contextlib
 import json
+import logging
 import os
+import re
 from pathlib import Path
 
 from app.config import settings
 from app.retrieval.chunker import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP, split_documents
 from app.retrieval.embedder import Embedder
-from app.retrieval.hybrid import Reranker, hybrid_search
+from app.retrieval.hybrid import Reranker, hybrid_search, select_passages
 from app.retrieval.keyword import BM25Index
 from app.retrieval.loader import load_documents
 from app.retrieval.vector_store import VectorStore
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DOCS_DIR = ROOT / "data" / "docs"
+
+
+# 有明确组织归属的提问优先使用内部资料，技术名词与混合问题仍在全库检索。
+_ORGANIZATION = re.compile(r"公司|贵司|本单位|内部制度|你们(?:的)?(?:系统|平台|服务|产品)|我们(?:的)?(?:系统|平台|产品)")
+_CLUSTER = re.compile(
+    r"kubernetes|k8s|kubelet|kubectl|pod|deployment|replicaset|daemonset|"
+    r"statefulset|configmap|storageclass|ingress|集群|容器|编排|调度器|命名空间|持久卷",
+    re.I,
+)
 
 
 class RetrievalPipeline:
@@ -32,11 +43,23 @@ class RetrievalPipeline:
         self.vector_store = vector_store or VectorStore(self.embedder)
         self.reranker = Reranker() if settings.rerank_enabled else None
         self._bm25: BM25Index | None = None
+        self._internal: BM25Index | None = None
+        self._internal_sources: list[str] = []
         self._ready = False
         # 当前内存索引对应的 sidecar 指纹（mtime_ns + size）。
         # 服务是长驻进程、MCP 子进程也是长驻的：运行期间外部重建索引后，
         # 若不检查这个指纹，进程会一直用启动时读进来的旧 BM25 / 旧 collection。
         self._index_sig: tuple[int, int] | None = None
+
+    def _prepare_keywords(self, chunks: list[dict]) -> None:
+        self._bm25 = BM25Index(chunks)
+        internal = [c for c in chunks if not c["source"].startswith("K8s-")]
+        if 0 < len(internal) < len(chunks):
+            self._internal = BM25Index(internal)
+            self._internal_sources = sorted({c["source"] for c in internal})
+        else:
+            self._internal = None
+            self._internal_sources = []
 
     # ---- 索引存取 -------------------------------------------------------
     @staticmethod
@@ -146,7 +169,7 @@ class RetrievalPipeline:
                     f"索引不一致：分块清单 {len(chunks)} 条，向量库 {count} 条。"
                     "请重跑 python scripts/index_docs.py"
                 )
-            self._bm25 = BM25Index(chunks)
+            self._prepare_keywords(chunks)
             self._index_sig = self._sidecar_signature()
             self._ready = True
             return
@@ -156,6 +179,52 @@ class RetrievalPipeline:
         raise RuntimeError(
             "索引不存在：请先运行 python scripts/index_docs.py（或让服务自动建索引）"
         )
+
+    @staticmethod
+    def _model_id() -> str:
+        name = settings.fastembed_model if settings.embed_backend == "fastembed" else settings.embedding_model
+        return f"{settings.embed_backend}:{name}"
+
+    def sync(self, source_dir=None, method="recursive", chunk_size=DEFAULT_CHUNK_SIZE,
+             overlap=DEFAULT_OVERLAP) -> dict:
+        """保留未变分块的向量。只在停止服务后由一个写进程执行。"""
+        directory = source_dir or DEFAULT_DOCS_DIR
+        documents = load_documents(directory, strict=True)
+        chunks = split_documents(documents, methods=(method,), chunk_size=chunk_size, overlap=overlap)
+        if not chunks:
+            raise ValueError("空语料不能覆盖现有索引")
+        path = self._sidecar_path()
+        marker = path.with_name("embedding.txt")
+        previous = self._load_chunks()
+        if (not previous or not marker.exists() or marker.read_text(encoding="utf8") != self._model_id()
+                or self.vector_store.count_strict() != len(previous)):
+            total = self.index(directory, method, chunk_size, overlap)
+            return {"mode": "full", "total": total, "upserted": total}
+        old = {row["chunk_id"]: row for row in previous}
+        changed = [row for row in chunks if row != old.get(row["chunk_id"])]
+        removed = sorted(old.keys() - {row["chunk_id"] for row in chunks})
+        report = {"mode": "incremental", "total": len(chunks), "upserted": len(changed),
+                  "removed": len(removed), "reused": len(chunks) - len(changed)}
+        if not changed and not removed:
+            return report
+        if changed:
+            self.embedder.embed([changed[0]["content"]])
+        tmp = path.with_suffix(".jsonl.tmp")
+        self._ready = False
+        try:
+            tmp.write_text("\n".join(json.dumps(c, ensure_ascii=False) for c in chunks), encoding="utf8")
+            # 写入中断时不保留过期清单，下次同步会走全量恢复。
+            path.unlink()
+            if changed:
+                self.vector_store.add(changed)
+            if removed:
+                self.vector_store.remove(removed)
+            if self.vector_store.count_strict() != len(chunks):
+                raise RuntimeError("向量数不匹配，请重新建索引")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return report
 
     def index(
         self,
@@ -231,6 +300,7 @@ class RetrievalPipeline:
             invalidated = True
             self.vector_store.reset()
             self.vector_store.add(chunks)
+            sidecar.with_name("embedding.txt").write_text(self._model_id(), encoding="utf8")
             os.replace(tmp, sidecar)   # 向量写成功之后才发布 sidecar
         except BaseException:
             # 清理临时文件；若已经撤掉旧 sidecar，确保失败后盘上不会留下"旧清单 + 新向量"。
@@ -240,7 +310,7 @@ class RetrievalPipeline:
                 with contextlib.suppress(OSError):
                     sidecar.unlink()
             raise
-        self._bm25 = BM25Index(chunks)
+        self._prepare_keywords(chunks)
         self._index_sig = self._sidecar_signature()
         self._ready = True
         print(
@@ -253,9 +323,9 @@ class RetrievalPipeline:
     def retrieve(self, query: str, top_k: int = 3, route: str = "hybrid") -> list[dict]:
         """检索入口。
 
-        route 是给**消融实验**用的（scripts/eval.py --route），默认行为与旧版完全一致：
-          - "hybrid"（默认）：向量 + BM25 各粗召回 `max(top_k * 3, 10)` 条 → RRF 融合 → 取 top_k，
-            开了 RERANK_ENABLED 时再重排；
+        route 是给**消融实验**用的（scripts/eval.py --route），单路始终在全库运行：
+          - "hybrid"（默认）：向量 + BM25 默认各粗召回至少 10 条 → 分块与来源 RRF 融合 → 取 top_k，
+            企业归属明确的非集群问题优先检索内部资料，开了 RERANK_ENABLED 时再重排；
           - "vector" / "bm25"：只走单路（不粗召回、不融合）——这是 README「检索路消融」表里
             "仅向量 0.875 / 仅 BM25 0.964"的口径。
         """
@@ -271,10 +341,23 @@ class RetrievalPipeline:
             return self._bm25.search(query, top_k=top_k)
         if route != "hybrid":
             raise ValueError(f"未知 route={route!r}，可选 hybrid / vector / bm25")
-        k = max(top_k * 3, 10)
-        vector_hits = self.vector_store.search(query, top_k=k)
-        keyword_hits = self._bm25.search(query, top_k=k)
+        # 小窗口使用同一候选池，否则仅增大展示条数也会改变两路交集和前三名。
+        k = max(10, top_k * 3 if self.reranker is not None else top_k)
+        internal = self._internal and _ORGANIZATION.search(query) and not _CLUSTER.search(query)
+        keywords = self._internal if internal else self._bm25
+        try:
+            if internal:
+                vector_hits = self.vector_store.search(query, top_k=k, sources=self._internal_sources)
+            else:
+                vector_hits = self.vector_store.search(query, top_k=k)
+        except Exception:
+            logging.getLogger(__name__).warning("向量检索失败，回退关键词检索", exc_info=True)
+            return [h for h in keywords.search(query, top_k=k) if h.get("score", 0) > 0][:top_k]
+        keyword_hits = keywords.search(query, top_k=k)
         merged = hybrid_search(vector_hits, keyword_hits)
         if self.reranker is not None:
-            merged = self.reranker.rerank(query, merged, top_k=top_k)
-        return merged[:top_k]
+            try:
+                return self.reranker.rerank(query, merged, top_k=top_k)
+            except Exception:
+                logging.getLogger(__name__).warning("重排失败，保留融合结果", exc_info=True)
+        return select_passages(merged, keyword_hits, top_k)

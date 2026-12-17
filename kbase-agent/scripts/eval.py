@@ -28,6 +28,8 @@
 """
 
 import argparse
+import math
+import time
 import json
 import sys
 from pathlib import Path
@@ -62,7 +64,9 @@ def evaluate(pipeline, cases: list[dict], route: str = "hybrid", top_k: int = 3)
     """逐条评测，返回 per-case 结果（含 predicted sources，便于坏例定位）。"""
     results = []
     for case in cases:
+        start = time.perf_counter()
         hits = pipeline.retrieve(case["question"], top_k=top_k, route=route)
+        elapsed = (time.perf_counter() - start) * 1000
         predicted = [h["source"] for h in hits]
         gold = gold_sources(case)
         results.append(
@@ -70,6 +74,9 @@ def evaluate(pipeline, cases: list[dict], route: str = "hybrid", top_k: int = 3)
                 "id": case["id"],
                 "route": route,
                 "top_k": top_k,
+                "latency_ms": round(elapsed, 3),
+                "reciprocal_rank": next((1 / rank for rank, source in enumerate(predicted, 1)
+                                         if any(g in source for g in gold)), 0.0),
                 "retrieval_hit": bool(gold) and _hit(gold, predicted),
                 "sources": predicted,
                 "expected_source": case.get("expected_source"),
@@ -110,6 +117,11 @@ def run(
     cases = cases if cases is not None else load_cases()
     results = evaluate(pipeline, cases, route=route, top_k=top_k)
     summary = summarize(results)
+    ranked = [r["reciprocal_rank"] for r in results if not r["should_refuse"]]
+    times = sorted(r["latency_ms"] for r in results)
+    summary["mrr_at_k"] = round(sum(ranked) / len(ranked), 4) if ranked else None
+    summary["mean_ms"] = round(sum(times) / len(times), 3) if times else None
+    summary["p95_ms"] = times[math.ceil(.95 * len(times)) - 1] if times else None
     summary["route"] = route
     summary["top_k"] = top_k
     if json_path:

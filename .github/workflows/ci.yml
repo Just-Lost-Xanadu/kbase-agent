@@ -3,6 +3,13 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      live_tests:
+        description: Run external model checks (uses API credits)
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,7 +23,6 @@ jobs:
       run:
         working-directory: kbase-agent
     env:
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
@@ -42,9 +48,15 @@ jobs:
           assert m['citation_accuracy'] >= 0.95, m
           print('retrieval ok:', m['topk_hit_rate'], m['citation_accuracy'])
           PY
+      - name: Technical passage checks
+        run: python scripts/eval_technical.py --min-rate 0.85
       - name: End-to-end smoke
-        if: env.DEEPSEEK_API_KEY != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.live_tests
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: python scripts/eval_e2e.py --limit 5
       - name: Multi-turn / tool-boundary smoke
-        if: env.DEEPSEEK_API_KEY != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.live_tests
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: python scripts/eval_multi_turn.py --limit 2

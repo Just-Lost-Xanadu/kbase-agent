@@ -104,7 +104,7 @@ def _extract(path: Path) -> str | None:
     return extractor(path) if extractor else None
 
 
-def load_documents(source_dir: str | Path) -> list[dict]:
+def load_documents(source_dir: str | Path, *, strict: bool = False) -> list[dict]:
     """遍历 data/docs 下支持的文档，解析为 [{'content': str, 'source': str}]。
 
     **只取顶层文件，不递归子目录**（source 用文件名，递归会让同名文件撞车）。
@@ -154,6 +154,8 @@ def load_documents(source_dir: str | Path) -> list[dict]:
                 path.name,
             )
             skipped.append(path.name)
+    if skipped and strict:
+        raise ValueError("以下文件解析失败，已中止同步：" + "、".join(skipped))
     if skipped:
         logger.warning(
             "本次建索引共跳过 %d 个文件：%s", len(skipped), "、".join(skipped)
