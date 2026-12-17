@@ -160,7 +160,9 @@ API：
 
 ## 演示截图
 
-网页对话（多轮、含引用来源）：
+[操作录屏](docs/demo.mp4) · [三页项目介绍](docs/showcase.pdf) · [本地检索](docs/screenshots/search.png) · [手机会话菜单](docs/screenshots/mobile.png)
+
+下图回放仓库历史评测中的差旅问答。点击引用可直接查看原文。手机顶部菜单支持回看会话，点击「＋」新建对话。
 
 ![网页对话示例](docs/screenshots/web-chat.png)
 
@@ -490,7 +492,7 @@ flowchart TD
   生产化方向：由会话层注入 `user_id` 并做行级过滤，而不是相信模型传进来的文本。**不对外宣称具备权限控制。**
 - 检索内容直接进 prompt，未做"不可信数据"隔离，因此 prompt 注入属于未防护面（列为方向）。
 - **同一 session 的并发请求已按 `thread_id` 串行**（`runtime._thread_lock`）：LangGraph 的 checkpoint 是"读快照 → 跑图 → 写回"，同 thread 并发会让后写覆盖先写、消息静默丢失；现在把"读 checkpoint → 跑图 → 取最终状态"整段放进同一把 per-thread 锁，不同 session 仍完全并发。边界仍在单进程内：多副本部署时这把锁不跨进程，需要换 Postgres checkpointer 并按 session 串行/入队。一次性 thread（无 `session_id`，thread_id 是刚生成的 `oneshot-<uuid>`）用完即把锁从字典里摘掉——旧实现只加不删，每个匿名请求都留下一个永不释放的 `asyncio.Lock`。
-- **会话记录表的写入是幂等的、顺序是确定的**：`messages` 上有 `uq_messages_turn (conversation_id, turn_seq, role)` 与 `uq_messages_request (conversation_id, request_id)` 两个唯一索引，两条 INSERT 都带 `ON CONFLICT DO NOTHING`。
+- **会话记录表的写入是幂等的、顺序是确定的**：`messages` 上有 `uq_messages_turn (conversation_id, turn_seq, role)` 与 `uq_messages_request (conversation_id, request_id)` 两个唯一索引。只有问题行登记 `request_id`，冲突时跳过整轮，写入成功后在同一事务中追加回答。
   - `turn_seq` 在**请求到达时**取号（毫秒时间戳，且严格大于上次分配）：同一 session 的两个请求串行跑图、写库却在锁外，后发起的那轮完全可能先 INSERT；历史接口按 `turn_seq`（NULL 退回 `id`）排，才不会被写库顺序颠倒。
   - `request_id` 是可选的客户端幂等键：带上它，超时重试/前端重发就不会在历史里堆出两轮一模一样的问答。
 - **关停顺序**：先 cancel 并 await 懒初始化 task，再 `runtime.aclose()`。旧实现只关 runtime——若关停瞬间初始化正在跑，它会在 runtime 关闭之后把新 runtime 写回 `app.state`，拉起的 MCP 子进程与 sqlite 连接再没人关（日志里还会有一条 `Task was destroyed but it is pending!`）。
@@ -524,4 +526,3 @@ flowchart TD
 ## 许可证
 
 [MIT](../LICENSE) © 2026 Just-Lost-Xanadu
-

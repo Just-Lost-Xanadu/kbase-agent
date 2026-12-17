@@ -8,111 +8,148 @@
 <link rel="icon" href="data:,">
 <title>kbase-agent · 企业知识库 + 工具调用 Agent</title>
 <style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-    background: #0f1419; color: #e6e6e6; height: 100vh; display: flex;
-  }
-  #sidebar {
-    width: 264px; flex-shrink: 0; background: #151b23; border-right: 1px solid #262d36;
-    display: flex; flex-direction: column;
-  }
-  #sidebar .brand { padding: 14px 16px 10px; font-size: 14px; font-weight: 600; border-bottom: 1px solid #262d36; }
-  #sidebar .brand small { display: block; font-weight: 400; color: #8b98a5; font-size: 11px; margin-top: 2px; }
-  #newChat {
-    margin: 12px; padding: 8px 0; background: #2563eb; color: #fff; border: none; border-radius: 8px;
-    font-size: 13px; cursor: pointer;
-  }
-  #newChat:hover { background: #1d4ed8; }
-  #sessionList { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
-  .session-item {
-    width: 100%; text-align: left; background: transparent; color: #cbd5e1; border: none; border-radius: 8px;
-    padding: 10px 12px; cursor: pointer; margin-bottom: 2px;
-  }
-  .session-item:hover { background: #1c242e; }
-  .session-item.active { background: #1d4ed8; color: #fff; }
-  .session-item .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .session-item .m { font-size: 11px; color: #8b98a5; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .session-item.active .m { color: #dbeafe; }
-  .session-item .meta { display: flex; justify-content: space-between; margin-top: 2px; font-size: 10px; color: #64748b; }
-  #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  header { padding: 14px 20px; border-bottom: 1px solid #262d36; background: #151b23; display: flex; align-items: baseline; gap: 12px; }
-  header h1 { font-size: 16px; font-weight: 600; }
-  header p { font-size: 12px; color: #8b98a5; }
-  #log { flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
-  .msg { max-width: 78%; padding: 10px 14px; border-radius: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; font-size: 14px; }
-  .user { align-self: flex-end; background: #1d4ed8; border-bottom-right-radius: 4px; }
-  .bot  { align-self: flex-start; background: #1c242e; border-bottom-left-radius: 4px; }
-  .sources { margin-top: 8px; font-size: 12px; color: #7dd3fc; }
-  .sources span { background: #123a4f; padding: 2px 8px; border-radius: 10px; margin-right: 6px; white-space: nowrap; }
-  /* 检索命中但答案没引用的来源：与"引用"必须视觉可区分，否则等于替答案多声明引用 */
-  .sources.hit { color: #8b98a5; }
-  .sources.hit span { background: #232c36; color: #8b98a5; }
-  /* 查无此据的引用：答案写了【来源：X】但本轮检索没返回过 X，属于要显眼的一类 */
-  .sources.bad { color: #fca5a5; }
-  .sources.bad span { background: #4a1d1d; color: #fca5a5; font-weight: 600; }
-  #status { display: none; font-size: 12px; color: #fbbf24; padding: 0 20px 8px; }
-  #chips { display: flex; gap: 8px; padding: 0 20px 10px; flex-wrap: wrap; }
-  #chips button { background: #1c242e; color: #cbd5e1; border: 1px solid #2a3441; border-radius: 14px;
-    padding: 5px 12px; font-size: 12px; cursor: pointer; }
-  #chips button:hover { border-color: #3b82f6; color: #fff; }
-  footer { display: flex; gap: 10px; padding: 12px 20px; border-top: 1px solid #262d36; background: #151b23; }
-  #input { flex: 1; background: #1c242e; border: 1px solid #2a3441; border-radius: 10px; color: #e6e6e6;
-    padding: 10px 14px; font-size: 14px; outline: none; }
-  #input:focus { border-color: #3b82f6; }
-  #send { background: #2563eb; color: #fff; border: none; border-radius: 10px; padding: 0 22px; cursor: pointer; font-size: 14px; }
-  #send:disabled { opacity: .5; cursor: not-allowed; }
-  .err { color: #f87171; }
-  #emptyTip { text-align: center; color: #55636f; margin-top: 40px; font-size: 13px; line-height: 2; }
-  @media (max-width: 720px) { #sidebar { display: none; } }
-  header { flex-wrap:wrap; align-items:center }
-  header p { overflow:hidden; text-overflow:ellipsis; max-width:40%; white-space:nowrap }
-  #browse { margin-left:auto }
-  .quiet, .source-link, dialog input, dialog select { font:inherit; font-size:13px; color:#bfdbfe; background:#192738; border:1px solid #31445e; border-radius:7px; padding:7px 12px }
-  .quiet,.source-link,summary { cursor:pointer }
-  .source-link { margin:3px 6px 3px 0; padding:3px 7px; overflow-wrap:anywhere; color:#7dd3fc }
-  .source-link:hover,.quiet:hover { background:#28405a }
-  .run { margin-top:12px; border-top:1px solid #334155; padding-top:9px; color:#a7b8cd; font-size:13px; white-space:normal }
+  :root { --ink:#19352f; --muted:#657a72; --green:#096849; --line:#dce8e0; --mint:#e1f3e8; }
+  * { box-sizing:border-box; margin:0; padding:0 }
+  body { background:white; color:var(--ink); display:flex; height:100vh; height:100dvh;
+    font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif }
+  button,input,select { color:inherit; font:inherit; min-width:0; background:none; border:0 }
+  button,summary { cursor:pointer }
+  button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border-radius:10px; padding:9px 14px; font-size:14px }
+  button:hover { color:var(--green); background:var(--mint) }
+  button:disabled { opacity:.5; cursor:wait }
+  :focus-visible { outline:2px solid #2b9369; outline-offset:2px }
+  svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; flex:none }
+  .primary { background:var(--green); color:white; font-weight:600 }
+  .primary:hover { background:#04563b; color:white }
+  #sidebar { width:270px; height:100%; flex:none; display:flex; flex-direction:column; padding:0 16px;
+    background:#f5f9f5; border-right:1px solid var(--line) }
+  .brand,header,.bar,footer { display:flex; align-items:center; gap:10px }
+  .brand { height:76px; padding:0 6px; font-weight:700; font-size:21px; letter-spacing:-.6px }
+  .brand svg { width:35px; height:35px; background:var(--green); color:white; border-radius:11px; padding:6px }
+  .mini { font-size:13px; font-weight:500; color:var(--muted); margin:30px 10px 9px }
+  #sessionList { flex:1; overflow-y:auto; scrollbar-width:thin; padding-bottom:20px }
+  .session-item { display:block; width:100%; text-align:left; padding:11px; margin-bottom:4px }
+  .session-item.active { background:#dcefe2; color:#05593c }
+  .t,header h1 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600 }
+  .meta { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:4px }
+  #chat { flex:1; min-width:0; display:flex; flex-direction:column }
+  header { padding:0 30px; min-height:72px; border-bottom:1px solid var(--line) }
+  header h1 { font-size:17px; margin-right:auto }
+  #browse { white-space:nowrap; flex:none }
+  .quiet,.source-link,dialog input,dialog select { border:1px solid var(--line); background:white; color:var(--green); border-radius:9px; padding:8px 12px }
+  #log { flex:1; overflow:auto; padding:26px max(24px,calc((100% - 800px)/2)); display:flex; flex-direction:column; gap:20px }
+  #log>* { flex:none }
+  #emptyTip { margin:auto; text-align:center; width:100%; padding:18px 0 }
+  .hero { width:152px; height:98px; color:var(--green) }
+  h2 { font-weight:650; font-size:clamp(24px,2.6vw,32px); letter-spacing:-.7px }
+  #emptyTip p { margin:8px 0 30px; color:var(--muted) }
+  #chips { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; text-align:left }
+  #chips button { display:grid; justify-items:start; justify-content:stretch; text-align:left; border:1px solid var(--line); border-radius:15px; padding:20px; gap:4px }
+  #chips svg { color:var(--green); margin-bottom:9px; width:23px; height:23px }
+  #chips small { color:var(--muted); font-size:13px }
+  #chips button:hover { background:#f5fbf7; border-color:#82bfa0 }
+  .msg { max-width:94%; font-size:15px; line-height:1.85; white-space:pre-wrap; overflow-wrap:anywhere }
+  .user { align-self:flex-end; background:var(--mint); padding:11px 18px; border-radius:16px 16px 4px 16px }
+  .bot { align-self:flex-start; width:100% }
+  .bot:before { display:block; content:"Kbase"; color:var(--green); font-weight:700; margin-bottom:6px }
+  .bot:empty { display:none }
+  .sources { margin-top:10px; font-size:13px }
+  .sources span { display:block; margin-top:3px; color:var(--muted) }
+  .bad span,.err { color:#a7392e }
+  .source-link { white-space:normal; text-align:left; margin:4px 6px 3px 0; max-width:100%; font-size:13px;
+    overflow-wrap:anywhere; background:#f1f9f3; padding:5px 10px }
+  .run { border-top:1px solid var(--line); margin-top:14px; padding-top:10px; color:var(--muted); font-size:13px; white-space:normal }
+  summary { color:var(--green); font-weight:600 }
   .run ol { list-style-position:inside; padding:8px 0; line-height:2 }
-  .run blockquote, .excerpt { border-left:3px solid #3b82f6; padding:10px 14px; background:#111d2b; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8 }
-  #library { width:min(830px,94vw); height:min(84vh,810px); margin:auto; border:1px solid #37475c; border-radius:15px; padding:22px; background:#151d29; color:#dce9f8 }
-  #library::backdrop { background:#020611aa }
-  #library .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:16px }
-  #library input { flex:1; min-width:130px }
-  #library h2 { font-size:17px; margin-right:auto }
-  #library article { padding:9px 0; border-top:1px solid #304052; font-size:14px }
-  #timings { font-size:12px; color:#9cb6cd; margin-bottom:14px; line-height:1.8 }
-  @media(max-width:620px){header p { display:none } .msg { max-width:95% } #library { padding:14px } #chips { flex-wrap:wrap } }
+  blockquote,.excerpt { background:#f4f8f5; border-left:3px solid #77af8e; margin:8px 0; padding:12px 16px;
+    color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8 }
+  #status { display:none; color:var(--muted); text-align:center; font-size:13px; margin:6px }
+  footer { width:min(800px,calc(100% - 48px)); padding:10px 12px 10px 22px; margin:10px auto 0;
+    border-radius:18px; border:1px solid #bed5c7; box-shadow:0 5px 24px #1144280d }
+  footer:focus-within { border-color:#529b78 }
+  #input { flex:1; outline:0; font-size:16px }
+  #send { flex:none; height:44px }
+  .help { font-size:12px; color:var(--muted); text-align:center; margin:12px 0 20px }
+  dialog { color:inherit; border:none }
+  dialog::backdrop { background:#112f2466 }
+  #library { width:min(830px,94vw); height:min(84dvh,810px); margin:auto; border-radius:18px; padding:24px }
+  #library .bar { flex-wrap:wrap; margin-bottom:16px }
+  #library input { flex:1; min-width:96px }
+  #library h2 { font-size:18px; margin-right:auto; overflow-wrap:anywhere }
+  #library article { border-top:1px solid var(--line); padding:10px 0; font-size:14px }
+  #timings { color:var(--muted); font-size:13px; margin-bottom:16px }
+  #drawer { max-height:100%; height:100%; max-width:90vw }
+  #drawer #sidebar { width:min(300px,90vw) }
+  .mobile { display:none }
+  @media(max-width:720px) {
+    body>#sidebar { display:none }
+    .mobile { display:inline-flex; padding:9px; flex:none; color:var(--green) }
+    #dismiss { margin-left:auto }
+    header { gap:4px; padding:0 10px; min-height:60px }
+    header h1 { font-size:15px }
+    #browse { padding:7px 9px; font-size:13px }
+    #log { padding:14px 16px }
+    #chips { grid-template-columns:1fr; gap:9px }
+    #chips button { padding:11px 16px; grid-template-columns:30px 1fr; gap:0 9px }
+    #chips svg { grid-row:span 2; margin:0 }
+    #emptyTip p { font-size:14px; margin:6px 0 20px }
+    .hero { height:78px }
+    footer { width:calc(100% - 24px); padding:8px 9px 8px 14px }
+    #send { padding:8px 12px; height:39px }
+    #send svg { display:none }
+    .help { margin:9px 0 max(10px,env(safe-area-inset-bottom)) }
+    #library { padding:15px }
+    #library .bar { gap:6px }
+    #library select,#library input,#library .quiet { font-size:14px; padding:8px 6px }
+  }
 </style>
 </head>
 <body>
 <aside id="sidebar">
-  <div class="brand">kbase-agent<small>会话记录存 data/checkpoints.sqlite，重启可续聊</small></div>
-  <button id="newChat">＋ 新对话</button>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4q5-1 9 3 4-4 9-3v15q-5-1-9 2-4-3-9-2zM12 7v14M6 8l3 1.5M6 12l3 1.5"/></svg>Kbase
+    <button class="mobile" id="dismiss" aria-label="关闭会话列表">✕</button>
+  </div>
+  <button id="newChat" class="primary">＋ 新对话</button>
+  <h2 class="mini" id="historyTitle">历史会话</h2>
   <div id="sessionList"></div>
 </aside>
-
+<dialog id="drawer" aria-labelledby="historyTitle"></dialog>
 <section id="chat">
   <header>
-    <h1>kbase-agent</h1>
-    <p id="sessionLabel">新会话</p>
-    <button id="browse" class="quiet">资料检索</button>
+    <button id="menu" class="mobile" aria-label="历史会话" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h12"/></svg></button>
+    <h1 id="sessionLabel">新对话</h1>
+    <button id="mobileNew" class="mobile" aria-label="新对话"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+    <button id="browse" class="quiet"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>资料检索</button>
   </header>
-  <div id="log"><div id="emptyTip">问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？</div></div>
-  <div id="status">Agent 思考中…（可能需要多步工具调用）</div>
-  <div id="chips">
-    <button data-q="张三还剩几天年假？结合制度规则回答">查张三个人数据</button>
-    <button data-q="出差住宿报销上限是多少？">报销标准</button>
-    <button data-q="每月什么时候发工资？">发薪规则</button>
-  </div>
+  <div id="log"></div>
+  <div id="status" role="status">正在处理问题…</div>
   <footer>
-    <input id="input" placeholder="输入问题，Enter 发送（同会话历史由服务端自动续接）" autocomplete="off">
-    <button id="send">发送</button>
+    <input id="input" aria-label="输入问题" placeholder="输入问题，按 Enter 发送" autocomplete="off">
+    <button id="send" class="primary">发送<svg viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3-8-8-3ZM11 13 21 3"/></svg></button>
   </footer>
+  <div class="help">回答可能存在偏差，可点击来源核对原文</div>
 </section>
-
-<dialog id="library">
+<template id="welcome">
+  <div id="emptyTip">
+    <svg viewBox="0 0 168 104" class="hero" aria-hidden="true">
+      <ellipse cx="84" cy="89" rx="76" ry="6" fill="#e3f2e7" stroke="none"/>
+      <g fill="#d2ecdc" stroke="#529c78"><path d="M40 79Q7 74 10 45q26 8 30 34M128 78q28-5 30-36-26 9-30 36"/></g>
+      <path d="M84 48q-28-14-56-9l-9 46h130l-9-46q-28-5-56 9" fill="#167957"/>
+      <path d="M84 44Q62 27 34 34L27 77q29-3 57 8 28-11 57-8l-7-43Q106 27 84 44Z" fill="#fffef7"/>
+      <path d="M84 44v41M44 46q16 0 28 6M42 55q16 0 30 6M40 64q12 0 21 4M96 52q14-6 28-6M96 61q14-6 28-6M96 70q11-5 18-5" stroke="#7cb89b"/>
+      <path d="M84 35Q83 7 59 9q0 20 25 20m0 2q1-24 25-25-1 21-25 25" fill="#69b587"/>
+      <path d="M26 14v12m-6-6h12M140 9v16m-8-8h16" stroke="#d19c47" stroke-width="3"/>
+    </svg>
+    <h2>想查什么资料？</h2>
+    <p>询问公司制度、员工记录，或查阅 Kubernetes 技术文档。</p>
+    <div id="chips">
+      <button data-q="张三还剩几天年假？结合制度规则回答"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-12 5 2 2 4-4"/></svg><b>年假余额</b><small>张三的年假还能结转吗？</small></button>
+      <button data-q="出差住宿报销上限是多少？"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-4-2-3 2-3-2-4 2ZM9 8h6M9 12h5"/></svg><b>差旅报销</b><small>出差住宿可以报销多少？</small></button>
+      <button data-q="每月什么时候发工资？"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/></svg><b>发薪规则</b><small>每月什么时候发工资？</small></button>
+    </div>
+  </div>
+</template>
+<dialog id="library" aria-labelledby="docTitle">
   <div class="bar"><h2 id="docTitle">资料检索</h2><button id="closeLibrary" class="quiet">关闭</button></div>
   <form class="bar" id="searchForm">
     <select aria-label="检索范围" id="scope">
@@ -129,6 +166,8 @@
   const LS_KEY = 'kbase_session_id';
   const genId = () => (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
   let sessionId = localStorage.getItem(LS_KEY) || genId();
+  let historyRequest, latestList = 0;
+  const pending = new Set();
 
   const log = document.getElementById('log'), statusEl = document.getElementById('status');
   const input = document.getElementById('input'), sendBtn = document.getElementById('send');
@@ -160,21 +199,7 @@
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/`([^`]+)`/g, '<code>$1</code>');
   }
-  // 来源分两行渲染，因为服务端给的是两个不同口径：
-  //   cited     = 答案正文里真实标注的【来源：X】（= 答案引用了什么）
-  //   retrieved = 本轮工具返回过的来源（= top-k 检索命中了什么）
-  //   toolCalls = 本轮实际执行的工具调用次数（0 = 本轮根本没查库）
-  // 实测两者经常不一致（命中 2 篇、答案只引用 1 篇）。旧版把 retrieved 直接标成"来源："，
-  // 等于在每一轮里替答案多声明一篇引用——对一个主打"引用溯源"的项目这是硬伤。
-  // 所以：引用一律显示；命中里"多出来的那几篇"另起一行、弱化配色，明示未被引用。
-  //
-  // toolCalls === 0 这一支同样重要：多轮续聊里模型可能直接凭上下文作答（实测存在），
-  // 此时引用是**历史轮次**留下的，本轮并没有检索。不加说明的话，这一行的"引用：X"
-  // 看起来和真的查过库一模一样，正是"引用溯源"最不该含糊的地方。
-  //
-  // unverified 是比上面两者都严重的一类：答案写了【来源：X】，但本轮检索返回过的来源里
-  // 根本没有 X。实测真的发生过——模型甚至在括号里写了"（知识库检索失败,无制度文件可引用）"，
-  // 而那一轮两次工具调用都成功了。这种"查无此据的引用"必须单独、显眼地标出来。
+  // 区分回答标注、本轮命中和无法核实的引用。未调用工具时提示来源可能来自历史。
   const library = document.getElementById("library");
   const results = document.getElementById("results");
   const query = document.getElementById("query");
@@ -223,7 +248,7 @@
         }
         if (!data.chunks.length) results.textContent = "没有匹配的原文，请更换关键词。";
         if (target) {
-          target.style.background = "#214466";
+          target.style.background = "#e1f3e8";
           target.scrollIntoView({block:"center"});
         }
       }
@@ -311,7 +336,9 @@
     return div;
   }
   function setBusy(b) {
-    sendBtn.disabled = b; statusEl.style.display = b ? 'block' : 'none';
+    sendBtn.disabled = b || !!historyRequest;
+    for (const button of log.querySelectorAll('[data-q]')) button.disabled = sendBtn.disabled;
+    statusEl.style.display = b ? 'block' : 'none';
   }
   async function api(path, opts) {
     const resp = await fetch(path, opts);
@@ -327,73 +354,102 @@
   function shortLabel(t) { t = mdStrip(t); return t.length > 20 ? t.slice(0, 20) + '…' : t; }
 
   // —— 会话列表 ——
+  const drawer = document.getElementById('drawer');
+  const sidebar = document.getElementById('sidebar');
+  const mobile = matchMedia('(max-width: 720px)');
+  function placeSidebar() {
+    drawer.close();
+    if (mobile.matches) drawer.append(sidebar);
+    else document.body.prepend(sidebar);
+  }
+  placeSidebar();
+  mobile.addEventListener('change', placeSidebar);
+  document.getElementById('menu').onclick = () => drawer.showModal();
+  document.getElementById('dismiss').onclick = () => drawer.close();
+  document.getElementById('mobileNew').onclick = newConversation;
+
   async function refreshSessions() {
-    let list = [];
-    try { list = await api('/api/sessions'); } catch (e) { return; }
-    listEl.innerHTML = '';
+    const version = ++latestList;
+    let list;
+    try { list = await api('/api/sessions'); }
+    catch {
+      if (version === latestList && !listEl.childElementCount) listEl.textContent = '暂时无法读取历史会话';
+      return;
+    }
+    if (version !== latestList) return;
+    listEl.replaceChildren();
+    if (!list.length) listEl.textContent = '暂无历史会话';
     for (const s of list) {
       const b = document.createElement('button');
       b.dataset.sid = s.id;
       b.className = 'session-item' + (s.id === sessionId ? ' active' : '');
-      b.innerHTML = '<div class="t">' + esc(mdStrip(s.title || '（未命名）')) + '</div>' +
-                    '<div class="m">' + esc(mdStrip(s.last_preview || '')) + '</div>' +
-                    '<div class="meta"><span>' + s.message_count + ' 条</span><span>' + fmtTime(s.updated_at) + '</span></div>';
+      b.innerHTML = '<div class="t">' + esc(mdStrip(s.title || '未命名')) + '</div>' +
+        '<div class="meta"><span>' + Number(s.message_count) + ' 条消息</span><span>' + fmtTime(s.updated_at) + '</span></div>';
       b.addEventListener('click', () => openSession(s.id));
       listEl.appendChild(b);
     }
   }
 
-  // —— 切换 / 回看会话 ——
-  async function openSession(id, renderHistory = true) {
-    sessionId = id;
-    localStorage.setItem(LS_KEY, id);
-    labelEl.textContent = '历史会话';
-    if (renderHistory) await loadHistory(id);  // loadHistory 内部会刷新列表
-  }
-  async function loadHistory(id) {
-    let msgs = [];
-    try { msgs = await api('/api/sessions/' + encodeURIComponent(id) + '/messages'); } catch (e) { msgs = []; }
-    const tip = document.getElementById('emptyTip');
-    if (tip) tip.remove();
-    log.innerHTML = '';
-    if (!msgs.length) {
-      const d = document.createElement('div');
-      d.id = 'emptyTip'; d.innerHTML = '问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？';
-      log.appendChild(d);
-      labelEl.textContent = '新会话';
-    } else {
-      const first = msgs.find(m => m.role === 'user');
-      labelEl.textContent = first ? shortLabel(first.content) : '历史会话';
-    }
-    for (const m of msgs) {
-      if (m.role === 'user') addMsg('user', m.content);
-      else addMsg('bot', m.content, m.sources || [], m.retrieved_sources || [],
-                  m.tool_calls, m.unverified_sources || []);
-    }
-    refreshSessions();
+  function welcome() {
+    labelEl.textContent = '新对话';
+    log.replaceChildren(document.getElementById('welcome').content.cloneNode(true));
   }
 
-  // —— 新对话 ——
+  function switchTo(id) {
+    drawer.close();
+    historyRequest?.abort();
+    historyRequest = null;
+    sessionId = id;
+    localStorage.setItem(LS_KEY, id);
+    for (const b of listEl.querySelectorAll('[data-sid]')) b.classList.toggle('active', b.dataset.sid === id);
+    log.replaceChildren();
+    input.value = '';
+    setBusy(pending.has(id));
+  }
+
+  async function openSession(id) {
+    switchTo(id);
+    const request = new AbortController();
+    historyRequest = request;
+    labelEl.textContent = '正在读取会话…';
+    setBusy(pending.has(id));
+    try {
+      const msgs = await api('/api/sessions/' + encodeURIComponent(id) + '/messages', {signal: request.signal});
+      // 连续 A → B → A 时，只有最后一次请求有权更新正文、标题和输入状态。
+      if (historyRequest !== request) return;
+      if (!msgs.length) welcome();
+      else labelEl.textContent = shortLabel(msgs.find(m => m.role === 'user')?.content || '历史会话');
+      for (const m of msgs) {
+        if (m.role === 'user') addMsg('user', m.content);
+        else addMsg('bot', m.content, m.sources || [], m.retrieved_sources || [],
+                    m.tool_calls, m.unverified_sources || []);
+      }
+    } catch {
+      if (historyRequest === request) {
+        labelEl.textContent = '读取失败';
+        log.textContent = '无法加载会话，请从历史会话中重新选择。';
+      }
+    } finally {
+      if (historyRequest === request) {
+        historyRequest = null;
+        setBusy(pending.has(id));
+      }
+    }
+  }
+
   function newConversation() {
-    sessionId = genId();
-    localStorage.setItem(LS_KEY, sessionId);
-    log.innerHTML = '';
-    const d = document.createElement('div');
-    d.id = 'emptyTip'; d.innerHTML = '问点什么吧，例如：<br>张三还剩几天年假？按手册能结转吗？';
-    log.appendChild(d);
-    labelEl.textContent = '新会话';
-    [...listEl.querySelectorAll('.session-item.active')].forEach(el => el.classList.remove('active'));
-    refreshSessions();
-    input.focus();
+    switchTo(genId());
+    welcome();
+    if (!mobile.matches) input.focus();
   }
 
   // —— 发送：走 /api/chat/stream（SSE 流式），本会话只发最新一条 ——
   async function ask(q) {
     if (!q.trim() || sendBtn.disabled) return;
-    // 记住"这次提问属于哪个会话"：流式回答期间用户可能点「＋ 新对话」或点别的历史会话，
-    // 那时 loadHistory/newConversation 会 log.innerHTML='' 把本函数的 placeholder **摘出文档**，
-    // 并把 labelEl 指到新会话的标题元素上。详见下面写回结果前的守卫。
+    // 允许切换到其他会话。旧流只能更新仍挂载的消息节点。
     const mySession = sessionId;
+    pending.add(mySession);
+    localStorage.setItem(LS_KEY, mySession);
     addMsg('user', q);
     input.value = '';
     setBusy(true);
@@ -412,13 +468,14 @@
     const makePreview = () => {
       if (!stepPreviewEl) {
         stepPreviewEl = document.createElement('div');
-        stepPreviewEl.className = 'msg bot'; stepPreviewEl.style.color = '#93a4b3';
+        stepPreviewEl.className = 'msg bot'; stepPreviewEl.style.color = 'var(--muted)';
         log.appendChild(stepPreviewEl);
       }
       return stepPreviewEl;
     };
     const clearPreview = () => { if (stepPreviewEl) { stepPreviewEl.remove(); stepPreviewEl = null; } };
     const onEvent = (eventName, dataStr) => {
+      if (!placeholder.isConnected) return;
       if (eventName === 'message') {
         try {
           const e = JSON.parse(dataStr);
@@ -431,7 +488,7 @@
             else if (e.node === 'agent' && e.text) makePreview().textContent = '… ' + e.text;
             else if (e.node === 'tools') makePreview().textContent = '工具调用完成…';
           } else if (e && e.type === 'error') {
-            throw new Error(e.message || 'Agent 错误');
+            sseError = e.message || 'Agent 错误';
           }
         } catch (err) { console.warn('SSE 本地解析', err.message); }
       } else if (eventName === 'done') {
@@ -498,11 +555,7 @@
       const tail = buf.slice(-120);
       buf = '';
       throwIfNoAnswer();
-      // 流式期间用户切了会话 → 放弃写回。两个后果，都是静默的：
-      //   ① placeholder 已被 innerHTML='' 摘出文档，往里写答案用户永远看不到（也不报错）；
-      //   ② 第 382 行的 labelEl 此刻指向**新会话**的标题，会被这条旧问题覆盖掉。
-      // 服务的会话记录不受影响（落库发生在服务端），只是本页面不再回填。
-      if (mySession !== sessionId) return;
+      if (!placeholder.isConnected) return;
       if (finalAnswer) {
         localStorage.setItem(LS_KEY, sessionId);
         placeholder.className = 'msg bot';
@@ -523,10 +576,17 @@
       filled = true;
     } finally {
       clearPreview();
-      if (!filled) placeholder.remove();
-      setBusy(false);
+      pending.delete(mySession);
+      if (mySession === sessionId) {
+        // 用户离开后又切回同一会话时，原消息节点已被移除，需重新读取已落库的结果。
+        if (!placeholder.isConnected) openSession(mySession);
+        else {
+          if (!filled) placeholder.remove();
+          setBusy(false);
+          if (!mobile.matches && !library.open && !drawer.open) input.focus();
+        }
+      }
       refreshSessions();
-      input.focus();
     }
   }
 
@@ -539,16 +599,14 @@
     if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
     ask(input.value);
   });
-  document.querySelectorAll('#chips button').forEach(b =>
-    b.addEventListener('click', () => ask(b.dataset.q)));
-
-  // 初次加载：若本地记住过会话则回看，否则开新会话
-  if (localStorage.getItem(LS_KEY)) {
-    loadHistory(sessionId);
-  } else {
-    refreshSessions();
-  }
-  input.focus();
+  log.addEventListener('click', e => {
+    const chip = e.target.closest('[data-q]');
+    if (chip) ask(chip.dataset.q);
+  });
+  if (localStorage.getItem(LS_KEY)) openSession(sessionId);
+  else welcome();
+  refreshSessions();
+  if (!mobile.matches) input.focus();
 </script>
 </body>
 </html>

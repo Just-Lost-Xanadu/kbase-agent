@@ -150,10 +150,8 @@ async def save_turn(
 ) -> None:
     """记录一轮对话：新建/更新会话 + 追加 user/assistant 两条消息。
 
-    两条 INSERT 都带 `ON CONFLICT DO NOTHING`，靠 `uq_messages_turn` /
-    `uq_messages_request` 两个唯一索引去重：客户端超时重试、前端重发、取消后再点一次，
-    都不会在历史里堆出两轮一模一样的问答（此前 messages 表没有任何唯一约束，
-    同一次提问刷新页面看到两遍，是这套系统里最容易被截图的一类 bug）。
+    request_id 只标记每轮的 user 行。该行写入成功后才能写回答，
+    两条消息在一个事务内提交。重试命中任一唯一键时整轮跳过。
     """
     now = "datetime('now', 'localtime')"
     db = await _conn()
@@ -168,19 +166,21 @@ async def save_turn(
             f"UPDATE conversations SET updated_at = {now} WHERE id = ?",
             (conversation_id,),
         )
-        await db.execute(
+        inserted = await db.execute(
             "INSERT INTO messages "
             "(conversation_id, role, content, sources, turn_seq, request_id) "
             "VALUES (?, 'user', ?, NULL, ?, ?) "
             "ON CONFLICT DO NOTHING",
             (conversation_id, user_content, turn_seq, request_id),
         )
+        if inserted.rowcount == 0:
+            await db.rollback()
+            return
         await db.execute(
             "INSERT INTO messages "
             "(conversation_id, role, content, sources, retrieved_sources, tool_calls, "
-            " unverified_sources, turn_seq, request_id) "
-            "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT DO NOTHING",
+            " unverified_sources, turn_seq) "
+            "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?)",
             (
                 conversation_id,
                 answer,
@@ -191,7 +191,6 @@ async def save_turn(
                 json.dumps(unverified_sources, ensure_ascii=False)
                 if unverified_sources is not None else None,
                 turn_seq,
-                request_id,
             ),
         )
         await db.commit()

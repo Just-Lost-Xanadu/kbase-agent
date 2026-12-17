@@ -2,7 +2,13 @@
 
 把制度条款和个人业务记录放进同一轮对话。以年假为例，结转条件来自制度文件，员工余额来自独立的示例数据。页面可展开工具调用、耗时和证据片段，也可单独搜索原文。
 
-[运行与开发](kbase-agent/README.md) · [资料维护](kbase-agent/docs/operations.md) · [界面截图](kbase-agent/docs/screenshots/web-chat.png) · [检索回归](kbase-agent/docs/corpus-regression.md)
+[运行与开发](kbase-agent/README.md) · [资料维护](kbase-agent/docs/operations.md) · [31 秒录屏](kbase-agent/docs/demo.mp4) · [项目介绍 PDF](kbase-agent/docs/showcase.pdf) · [检索回归](kbase-agent/docs/corpus-regression.md)
+
+![Kbase 白绿首页与历史会话](kbase-agent/docs/screenshots/home.png)
+
+[带来源的历史回答](kbase-agent/docs/screenshots/web-chat.png) · [本地原文检索](kbase-agent/docs/screenshots/search.png) · [手机会话列表](kbase-agent/docs/screenshots/mobile.png)
+
+录屏前半段回放 [2026-11-03 评测](kbase-agent/docs/eval-reports/final-2026-11-03.json) 中的历史回答，后半段在本地索引中检索年假和 Kubernetes Service。演示使用独立 SQLite 库，未调用在线模型。
 
 ## 本地启动
 
@@ -44,6 +50,12 @@ flowchart LR
 
 [检索管道](kbase-agent/app/retrieval/pipeline.py)将文档切分后写入 Chroma，并保存分块清单。混合检索用 RRF 合并两路排名。向量查询失败时尝试关键词检索，重排失败时保留融合顺序。[工作流](kbase-agent/app/agent/graph.py)区分本轮检索命中的文件、回答标注的文件与无法核对的引用。文件名匹配无法证明每句话都有原文支持。
 
+### 会话切换与写入
+
+桌面侧栏和手机菜单共用会话列表，手机顶部的「＋」可直接新建对话。切换时取消旧的历史读取，回写前再次核对请求对象，避免较慢的响应覆盖当前会话。不同会话的流式结果各自更新，切回尚在生成的会话后会在完成时重新读取历史。
+
+指定 `session_id` 时，可附带 `request_id` 去重历史写入。问题行登记幂等键，回答行与问题在同一事务提交。重复请求只保留一轮历史，模型调用与计费仍可能重复。旧库中已缺失的回答不会自动恢复。
+
 ## 评测与复现
 
 仓库包含 39 篇示例资料和 120 篇 [Kubernetes 中文技术参考](kbase-agent/data/docs/_Kubernetes.md)，共 327,181 个字符，默认递归切分为 548 块。下表来自[已记录的扩容回归](kbase-agent/docs/corpus-regression.md)。60 道企业题中，56 道有目标文件，要求所有目标文件均出现在前三条结果中。其余 4 道单独检查拒答。
@@ -65,6 +77,14 @@ python scripts/eval_technical.py
 ```
 
 [持续集成](.github/workflows/ci.yml)默认运行单元测试和本地检索检查。端到端和多轮检查会使用外部服务，需单独配置密钥并手动启用 `live_tests`。
+
+[浏览器回归](kbase-agent/tests/browser.test.cjs) 用模拟接口检查历史请求乱序、后续发送目标、手机抽屉与新建对话。页面本身无需前端构建。可在仓库根目录使用 Node.js 22 单独运行。
+
+```sh
+npm install --no-save --no-package-lock playwright@1.66.0
+npx playwright install chromium
+node --test kbase-agent/tests/browser.test.cjs
+```
 
 ## 许可
 

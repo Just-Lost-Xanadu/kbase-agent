@@ -44,3 +44,14 @@ def test_save_and_read_roundtrip(tmp_path, monkeypatch):
     assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]
     assert messages[-1]["sources"] == ["员工手册_示例.md"]
     assert len(_run(store.list_sessions())) == 1
+
+
+def test_request_id_deduplicates_whole_turn(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DB_PATH", str(tmp_path / "test.sqlite"))
+    _run(store.init_db())
+    for session, seq, key in [("a", 1, "first"), ("a", 2, "first"), ("a", 1, "other"),
+                              ("a", 3, "second"), ("b", 1, "first")]:
+        _run(store.save_turn(session, "标题", f"问{seq}", f"答{seq}", ["A.md"],
+                             turn_seq=seq, request_id=key))
+    assert [m["content"] for m in _run(store.get_messages("a"))] == ["问1", "答1", "问3", "答3"]
+    assert [m["content"] for m in _run(store.get_messages("b"))] == ["问1", "答1"]
