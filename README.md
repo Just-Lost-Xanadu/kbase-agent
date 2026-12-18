@@ -1,91 +1,67 @@
 # kbase-agent
 
-把制度条款和个人业务记录放进同一轮对话。以年假为例，结转条件来自制度文件，员工余额来自独立的示例数据。页面可展开工具调用、耗时和证据片段，也可单独搜索原文。
+「张三还剩几天年假，能全部结转吗？」系统从示例业务库查询余额，从员工手册检索结转规则，在同一轮对话中给出答复。点击引用即可核对原文。
 
-[运行与开发](kbase-agent/README.md) · [资料维护](kbase-agent/docs/operations.md) · [31 秒录屏](kbase-agent/docs/demo.mp4) · [项目介绍 PDF](kbase-agent/docs/showcase.pdf) · [检索回归](kbase-agent/docs/corpus-regression.md)
+[31 秒操作录屏](kbase-agent/docs/demo.mp4) · [项目介绍 PDF](kbase-agent/docs/showcase.pdf) · [手机界面](kbase-agent/docs/screenshots/mobile.png) · [快速启动](#快速启动) · [开发与测试](kbase-agent/README.md)
 
-![Kbase 白绿首页与历史会话](kbase-agent/docs/screenshots/home.png)
+![差旅报销历史问答，可点击员工手册与差旅管理办法两处引用](kbase-agent/docs/screenshots/web-chat.png)
 
-[带来源的历史回答](kbase-agent/docs/screenshots/web-chat.png) · [本地原文检索](kbase-agent/docs/screenshots/search.png) · [手机会话列表](kbase-agent/docs/screenshots/mobile.png)
+截图与录屏中的问答来自[历史评测](kbase-agent/docs/eval-reports/final-2026-11-03.json)。录屏后半段演示[本地检索](kbase-agent/docs/screenshots/search.png)，全程未调用在线模型。
 
-录屏前半段回放 [2026-11-03 评测](kbase-agent/docs/eval-reports/final-2026-11-03.json) 中的历史回答，后半段在本地索引中检索年假和 Kubernetes Service。演示使用独立 SQLite 库，未调用在线模型。
+## 一次回答如何核对
 
-## 本地启动
+- **查制度** · 在「资料检索」输入关键词，按资料范围筛选，打开文档查看上下文。此入口无需模型密钥。
+- **查业务** · 对话服务按问题调用制度检索和业务查询工具，可同时核对规则与个人记录。
+- **看依据** · 页面分开展示本轮检索结果和回答实际引用的文件，并标记无法核对的引用。可展开查看工具调用与耗时。
 
-从仓库根目录进入含 `pyproject.toml` 的子目录。以下命令使用 Windows PowerShell 和 Python 3.12。首次建库会下载本地嵌入模型，已有索引时会尝试复用未变化的分块。请先停止读写该索引的服务。
+## 检索效果
+
+在 159 篇文档中检索，56 道企业题各有指定来源。只有前 3 条结果包含该题的**全部目标文件**，才计为命中。
+
+| 检索策略 | 命中题数 |
+| --- | ---: |
+| 仅向量检索 | 47 / 56 |
+| 仅关键词检索（BM25） | 52 / 56 |
+| 混合检索与范围筛选 | **55 / 56** |
+
+混合策略还会为部分问题限定资料范围。以上是开发回归集的来源覆盖结果，不能据此推算回答准确率。[样本、未命中案例与复现步骤](kbase-agent/docs/corpus-regression.md)
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    Web[网页] --> API[FastAPI]
+    API -->|本地查原文| Local["BM25 关键词检索"]
+    API -->|对话| Graph[LangGraph]
+    Graph --> Tools[FastMCP]
+    Tools --> Docs["混合检索"]
+    Tools --> Data["示例业务库"]
+    Graph --> DB[("SQLite 会话记录")]
+```
+
+- [检索管道](kbase-agent/app/retrieval/pipeline.py)融合向量和关键词排名，向量查询失败时尝试关键词检索。
+- [会话存储](kbase-agent/app/store.py)支持重启后续聊。同一会话可按请求 ID 对历史写入去重，重复请求仍可能产生模型费用。
+
+## 快速启动
+
+可用 [Docker 部署](kbase-agent/README.md#docker)，或在仓库根目录打开 PowerShell，使用 Python 3.12 启动。首次建索引需联网下载嵌入模型。再次同步前先停止使用该索引的服务。
 
 ```powershell
 Set-Location kbase-agent
-py -3.12 -m venv .venv
+if (!(Test-Path .\.venv\Scripts\python.exe)) { py -3.12 -m venv .venv }
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe scripts/index_docs.py --sync
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 
-打开[首页](http://127.0.0.1:8001)，在「资料检索」选择内部资料，搜索「年假」，点击文件名查看上下文。也可以切换到 Kubernetes，搜索 `Service`。这条路径只读取本地分块清单并使用 BM25，无需对话密钥。服务探针见 [health](http://127.0.0.1:8001/api/health)。
+打开[本地首页](http://127.0.0.1:8001)，进入「资料检索 → 内部资料」，搜索「年假」并点击文件名查看原文。也可切换至 Kubernetes 资料搜索 `Service`。
 
-要发起对话，先在子目录将 `.env.example` 复制为 `.env`，已有配置时直接编辑。设置 `DEEPSEEK_API_KEY` 后重启服务。对话可能将问题、历史消息与工具结果发送给所配置的模型服务。仅用示例数据测试。
+如需对话，在子目录中参考 [.env.example](kbase-agent/.env.example) 设置 `.env` 中的 `DEEPSEEK_API_KEY`，然后重启服务。问题、历史消息和工具结果可能发往外部模型，请使用示例数据。
 
-Docker 部署可在相同子目录运行 `docker compose up -d --build`，默认使用 8000 端口，数据保存在 `docker-data`。请事先在 `.env` 中设置 `APP_AUTH_USER` 和 `APP_AUTH_PASS`，替换演示凭据。本机直接启动时，两项同时留空即关闭鉴权，只设置一项会拒绝启动。健康检查公开。Basic Auth 不提供用户间数据隔离，外部访问应配置 TLS 与访问控制。
+## 更多资料
 
-## 一次请求经过哪些模块
-
-```mermaid
-flowchart LR
-    Web --> API[FastAPI]
-    API -->|资料检索| Snapshot[分块清单与 BM25]
-    API -->|对话| Graph[LangGraph]
-    Graph <-->|stdio| Tools[FastMCP]
-    Tools --> Hybrid[向量与 BM25 融合检索]
-    Tools --> Business[示例业务记录]
-    Graph --> Store[SQLite 会话与运行记录]
-```
-
-| 接口 | 用途 | 实现 |
-| --- | --- | --- |
-| `GET /api/knowledge` | 按范围、关键词或文件名查找原文 | [knowledge.py](kbase-agent/app/api/knowledge.py) |
-| `POST /api/chat`、`POST /api/chat/stream` | 一次返回答复或按节点推送进展与结果 | [chat.py](kbase-agent/app/api/chat.py) |
-| `GET /api/sessions`、`GET /api/runs` | 回看会话和运行记录 | [store.py](kbase-agent/app/store.py) |
-
-[检索管道](kbase-agent/app/retrieval/pipeline.py)将文档切分后写入 Chroma，并保存分块清单。混合检索用 RRF 合并两路排名。向量查询失败时尝试关键词检索，重排失败时保留融合顺序。[工作流](kbase-agent/app/agent/graph.py)区分本轮检索命中的文件、回答标注的文件与无法核对的引用。文件名匹配无法证明每句话都有原文支持。
-
-### 会话切换与写入
-
-桌面侧栏和手机菜单共用会话列表，手机顶部的「＋」可直接新建对话。切换时取消旧的历史读取，回写前再次核对请求对象，避免较慢的响应覆盖当前会话。不同会话的流式结果各自更新，切回尚在生成的会话后会在完成时重新读取历史。
-
-指定 `session_id` 时，可附带 `request_id` 去重历史写入。问题行登记幂等键，回答行与问题在同一事务提交。重复请求只保留一轮历史，模型调用与计费仍可能重复。旧库中已缺失的回答不会自动恢复。
-
-## 评测与复现
-
-仓库包含 39 篇示例资料和 120 篇 [Kubernetes 中文技术参考](kbase-agent/data/docs/_Kubernetes.md)，共 327,181 个字符，默认递归切分为 548 块。下表来自[已记录的扩容回归](kbase-agent/docs/corpus-regression.md)。60 道企业题中，56 道有目标文件，要求所有目标文件均出现在前三条结果中。其余 4 道单独检查拒答。
-
-| 检索方式 | 39 篇基线 | 159 篇混合库 |
-| --- | ---: | ---: |
-| 向量 | 49/56 | 47/56 |
-| BM25 | 54/56 | 52/56 |
-| 混合 | 55/56 | 55/56 |
-
-单独的 24 道技术题中，混合检索命中目标文件 24 次，命中目标文件内指定短语 23 次。检索指标只描述候选来源的覆盖情况。以往的回答与引用检查见[历史报告](kbase-agent/docs/eval-reports/)。
-
-在子目录中激活虚拟环境后执行以下命令。后两项需要本地索引与模型权重。
-
-```powershell
-python -m pytest -q
-python scripts/eval.py --sweep-k
-python scripts/eval_technical.py
-```
-
-[持续集成](.github/workflows/ci.yml)默认运行单元测试和本地检索检查。端到端和多轮检查会使用外部服务，需单独配置密钥并手动启用 `live_tests`。
-
-[浏览器回归](kbase-agent/tests/browser.test.cjs) 用模拟接口检查历史请求乱序、后续发送目标、手机抽屉与新建对话。页面本身无需前端构建。可在仓库根目录使用 Node.js 22 单独运行。
-
-```sh
-npm install --no-save --no-package-lock playwright@1.66.0
-npx playwright install chromium
-node --test kbase-agent/tests/browser.test.cjs
-```
-
-## 许可
+- [开发、部署与测试](kbase-agent/README.md) · [资料维护](kbase-agent/docs/operations.md) · [历史实验](kbase-agent/docs/experiments.md)
+- [首页截图](kbase-agent/docs/screenshots/home.png) · [持续集成](.github/workflows/ci.yml) · [浏览器回归](kbase-agent/tests/browser.test.cjs)
 
 代码使用 [MIT 许可证](LICENSE)。Kubernetes 资料按 CC BY 4.0 共享，原始链接与署名见[来源清单](kbase-agent/data/docs/_Kubernetes.md)。
